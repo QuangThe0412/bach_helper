@@ -321,13 +321,17 @@ async fn run_auto_config(
     target: String,
     java_home: Option<String>,
     custom_target_path: Option<String>,
+    tomcat_root: Option<String>,
+    deploy_dir_root: Option<String>,
 ) -> Result<AutoConfigResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        builder::run_auto_config_with_target(
+        builder::run_auto_config_with_target_and_roots(
             &project_path,
             &target,
             java_home.as_deref(),
             custom_target_path.as_deref(),
+            tomcat_root.as_deref(),
+            deploy_dir_root.as_deref(),
         )
     })
     .await

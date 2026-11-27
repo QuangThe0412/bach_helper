@@ -1380,7 +1380,17 @@ function renderTargetPathUI(tab = getActiveTab()) {
       const isLenErr =
         val.estimated_cmd_line_len > val.cmd_limit ||
         val.estimated_longest_file_path_len >= val.max_path_limit;
-      badgeStatus.textContent = isLenErr ? 'PATH: TOO LONG' : 'PATH: INVALID';
+      const hasOnlyEmptyKeys =
+        Array.isArray(val.empty_path_keys) &&
+        val.empty_path_keys.length > 0 &&
+        !isLenErr &&
+        Array.isArray(val.errors) &&
+        !val.errors.some((m) => !String(m || '').startsWith('Empty path key(s)'));
+      badgeStatus.textContent = hasOnlyEmptyKeys
+        ? 'PROP: EMPTY KEY'
+        : isLenErr
+          ? 'PATH: TOO LONG'
+          : 'PATH: INVALID';
       badgeStatus.className = 'badge badge-red target-path-status-badge';
       badgeStatus.title = `${val.summary}\nClick for full diagnostics.`;
     } else if (val.severity === 'warning') {
@@ -3772,6 +3782,23 @@ async function executeBuildForActiveTab() {
 
   const validation = await refreshTargetPathValidationForTab(tab);
   if (validation && !validation.is_valid) {
+    const emptyKeys = Array.isArray(validation.empty_path_keys) ? validation.empty_path_keys : [];
+    const hasEmptyPathKeys = emptyKeys.length > 0;
+    const hasTargetPathErrors = Array.isArray(validation.errors)
+      ? validation.errors.some((msg) => !String(msg || '').startsWith('Empty path key(s)'))
+      : false;
+
+    if (hasEmptyPathKeys && !hasTargetPathErrors) {
+      setTabFooterStatus(tab, 'Build blocked (Empty Path Key)', formatCurrentDateTime(), 'err');
+      const propLabel = validation.properties_file || tab.propertiesFile || 'target .properties';
+      showAlert(
+        'Build Blocked - Empty Properties Path Key',
+        `Empty path key(s) detected in <b>${escapeHtml(propLabel)}</b>:<br><br><b>${escapeHtml(emptyKeys.join(', '))}</b><br><br>Please run <b>Auto Config</b> or update the file via <b>Show Config</b> before building.`,
+        '[X]'
+      );
+      return;
+    }
+
     setTabFooterStatus(tab, 'Build blocked (Target Path)', formatCurrentDateTime(), 'err');
     openTargetPathWarningModal(validation);
     return;
@@ -4251,6 +4278,12 @@ async function refreshAutoConfigChecks() {
   const rowTgtPkg = document.getElementById('autoconfig-row-target-pkg');
   const rowTgtDir = document.getElementById('autoconfig-row-target-dir');
   const rowPropFile = document.getElementById('autoconfig-row-prop-file');
+  const rowTomcatRoot = document.getElementById('autoconfig-row-tomcat-root');
+  const rowDeployDirRoot = document.getElementById('autoconfig-row-deploy-dir-root');
+  const tomcatInput = document.getElementById('autoconfig-tomcat-root-input');
+  const tomcatBadge = document.getElementById('badge-autoconfig-tomcat');
+  const deployInput = document.getElementById('autoconfig-deploy-dir-root-input');
+  const deployBadge = document.getElementById('badge-autoconfig-deploy');
   const rowDevLog4j = document.getElementById('autoconfig-row-dev-log4j');
   const rowDevPropLoc = document.getElementById('autoconfig-row-dev-proploc');
   const rowDevDb = document.getElementById('autoconfig-row-dev-db');
@@ -4261,6 +4294,8 @@ async function refreshAutoConfigChecks() {
   if (rowTgtPkg) rowTgtPkg.style.display = isDev ? 'none' : '';
   if (rowTgtDir) rowTgtDir.style.display = isDev ? 'none' : '';
   if (rowPropFile) rowPropFile.style.display = isDev ? 'none' : '';
+  if (rowTomcatRoot) rowTomcatRoot.style.display = 'none';
+  if (rowDeployDirRoot) rowDeployDirRoot.style.display = 'none';
   if (rowDevLog4j) rowDevLog4j.style.display = isDev ? '' : 'none';
   if (rowDevPropLoc) rowDevPropLoc.style.display = isDev ? '' : 'none';
   if (rowDevDb) rowDevDb.style.display = isDev ? '' : 'none';
@@ -4411,6 +4446,54 @@ async function refreshAutoConfigChecks() {
       propEl.title = (tab && tab.propertiesFile) || searchedProdProp || propDisplay;
     }
 
+    if (!isDev) {
+      const hasTomcat = !!(inspection && inspection.has_tomcat_root);
+      if (rowTomcatRoot) {
+        rowTomcatRoot.style.display = hasTomcat ? '' : 'none';
+      }
+      if (hasTomcat && tomcatInput) {
+        const curT = (inspection.tomcat_root_value || '').trim();
+        const sugT = (inspection.tomcat_root_suggested || '').trim();
+        tomcatInput.value = curT || sugT || '';
+        tomcatInput.title = tomcatInput.value || 'Enter or browse Tomcat installation path';
+        if (tomcatBadge) {
+          if (curT) {
+            tomcatBadge.textContent = 'OK';
+            tomcatBadge.className = 'badge badge-green';
+          } else if (sugT) {
+            tomcatBadge.textContent = 'AUTO';
+            tomcatBadge.className = 'badge badge-yellow';
+          } else {
+            tomcatBadge.textContent = 'EMPTY';
+            tomcatBadge.className = 'badge badge-red';
+          }
+        }
+      }
+
+      const hasDeploy = !!(inspection && inspection.has_deploy_dir_root);
+      if (rowDeployDirRoot) {
+        rowDeployDirRoot.style.display = hasDeploy ? '' : 'none';
+      }
+      if (hasDeploy && deployInput) {
+        const curD = (inspection.deploy_dir_root_value || '').trim();
+        const sugD = (inspection.deploy_dir_root_suggested || '').trim();
+        deployInput.value = curD || sugD || '';
+        deployInput.title = deployInput.value || 'Enter or browse deploy workspace directory';
+        if (deployBadge) {
+          if (curD) {
+            deployBadge.textContent = 'OK';
+            deployBadge.className = 'badge badge-green';
+          } else if (sugD) {
+            deployBadge.textContent = 'AUTO';
+            deployBadge.className = 'badge badge-yellow';
+          } else {
+            deployBadge.textContent = 'EMPTY';
+            deployBadge.className = 'badge badge-red';
+          }
+        }
+      }
+    }
+
     if (isDev) {
       const devInsp = inspection || (tab && tab.devInfo) || null;
       const baseProj = tab && tab.projectPath ? normalizeDisplayWinPath(tab.projectPath) : '';
@@ -4474,7 +4557,13 @@ async function refreshAutoConfigChecks() {
         summaryEl.style.display = 'block';
         summaryEl.textContent =
           'Select a project directory and target package first before applying Auto Config.';
-      } else if (antOk && javaOk && winOk && (!tab.targetPathValidation || tab.targetPathValidation.is_valid)) {
+      } else if (
+        antOk &&
+        javaOk &&
+        winOk &&
+        (!tab.targetPathValidation || tab.targetPathValidation.is_valid) &&
+        !(inspection && Array.isArray(inspection.empty_path_keys) && inspection.empty_path_keys.length > 0)
+      ) {
         summaryEl.style.display = 'none';
         summaryEl.textContent = '';
       } else {
@@ -4488,7 +4577,11 @@ async function refreshAutoConfigChecks() {
             `Warning: [${missing.join(', ')}] not ready. Use Config / Setting above to resolve, or apply path updates now.`
           );
         }
-        if (tab.targetPathValidation && !tab.targetPathValidation.is_valid) {
+        if (inspection && Array.isArray(inspection.empty_path_keys) && inspection.empty_path_keys.length > 0) {
+          notes.push(
+            `Properties empty path key(s): ${inspection.empty_path_keys.join(', ')}. Review values above and click "Apply Auto Config".`
+          );
+        } else if (tab.targetPathValidation && !tab.targetPathValidation.is_valid) {
           notes.push(`Target Path Warning: ${tab.targetPathValidation.summary}`);
         }
         summaryEl.style.display = 'block';
@@ -5494,6 +5587,40 @@ function setupUIEvents() {
     await refreshAutoConfigChecks();
   });
 
+  const wireAutoConfigBrowse = (btnId, inputId, badgeId) => {
+    const btnEl = document.getElementById(btnId);
+    if (!btnEl) return;
+    btnEl.addEventListener('click', async () => {
+      try {
+        const folder = await invoke('pick_folder');
+        if (!folder) return;
+        const clean = String(folder).trim().replace(/\\/g, '/').replace(/\/+$/, '');
+        const inp = document.getElementById(inputId);
+        const badge = document.getElementById(badgeId);
+        if (inp) {
+          inp.value = clean;
+          inp.title = clean;
+        }
+        if (badge) {
+          badge.textContent = 'CUSTOM';
+          badge.className = 'badge badge-green';
+        }
+      } catch (err) {
+        console.error('Browse folder failed:', err);
+      }
+    });
+  };
+  wireAutoConfigBrowse(
+    'btn-browse-autoconfig-tomcat',
+    'autoconfig-tomcat-root-input',
+    'badge-autoconfig-tomcat'
+  );
+  wireAutoConfigBrowse(
+    'btn-browse-autoconfig-deploy',
+    'autoconfig-deploy-dir-root-input',
+    'badge-autoconfig-deploy'
+  );
+
   document.getElementById('modal-btn-apply-autoconfig').addEventListener('click', async (e) => {
     const tab = getActiveTab();
     const isDev = !!(tab && tab.runMode === 'dev');
@@ -5522,11 +5649,26 @@ function setupUIEvents() {
         });
         await inspectDevProjectForTab(tab, tab.projectPath);
       } else {
+        const rowTomcat = document.getElementById('autoconfig-row-tomcat-root');
+        const inpTomcat = document.getElementById('autoconfig-tomcat-root-input');
+        const rowDeploy = document.getElementById('autoconfig-row-deploy-dir-root');
+        const inpDeploy = document.getElementById('autoconfig-deploy-dir-root-input');
+        const tomcatRoot =
+          rowTomcat && rowTomcat.style.display !== 'none' && inpTomcat && inpTomcat.value.trim()
+            ? inpTomcat.value.trim()
+            : null;
+        const deployDirRoot =
+          rowDeploy && rowDeploy.style.display !== 'none' && inpDeploy && inpDeploy.value.trim()
+            ? inpDeploy.value.trim()
+            : null;
+
         res = await invoke('run_auto_config', {
           projectPath: tab.projectPath,
           target: tab.selectedTarget,
           javaHome: jh,
           customTargetPath: tab.customTargetPath || null,
+          tomcatRoot,
+          deployDirRoot,
         });
 
         await Promise.all([

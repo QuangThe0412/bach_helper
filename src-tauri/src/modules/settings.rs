@@ -40,6 +40,10 @@ pub struct AppSettings {
     pub project_target_paths: HashMap<String, String>,
     #[serde(default)]
     pub project_modes: HashMap<String, String>,
+    #[serde(default)]
+    pub tomcat_root: Option<String>,
+    #[serde(default)]
+    pub deploy_dir_root: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -56,6 +60,8 @@ impl Default for AppSettings {
             project_groups: HashMap::new(),
             project_target_paths: HashMap::new(),
             project_modes: HashMap::new(),
+            tomcat_root: None,
+            deploy_dir_root: None,
         }
     }
 }
@@ -579,4 +585,39 @@ pub fn set_project_run_mode(project_path: &str, mode: &str) -> Result<String, St
     }
     save_settings(&settings)?;
     Ok(clean_mode.to_string())
+}
+
+fn clean_optional_root_setting(raw: Option<&str>) -> Option<String> {
+    raw.map(|s| s.trim().trim_matches('"').replace('\\', "/"))
+        .map(|s| s.trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn get_saved_tomcat_root() -> Option<String> {
+    let settings = load_settings();
+    clean_optional_root_setting(settings.tomcat_root.as_deref())
+}
+
+pub fn get_saved_deploy_dir_root() -> Option<String> {
+    let settings = load_settings();
+    clean_optional_root_setting(settings.deploy_dir_root.as_deref())
+}
+
+pub fn set_saved_tomcat_and_deploy_roots(
+    tomcat_root: Option<&str>,
+    deploy_dir_root: Option<&str>,
+) -> Result<(), String> {
+    let clean_tomcat = clean_optional_root_setting(tomcat_root);
+    let clean_deploy = clean_optional_root_setting(deploy_dir_root);
+    if clean_tomcat.is_none() && clean_deploy.is_none() {
+        return Ok(());
+    }
+    let mut settings = load_settings();
+    if let Some(t) = clean_tomcat {
+        settings.tomcat_root = Some(t);
+    }
+    if let Some(d) = clean_deploy {
+        settings.deploy_dir_root = Some(d);
+    }
+    save_settings(&settings)
 }

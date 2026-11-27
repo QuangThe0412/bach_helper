@@ -2396,4 +2396,143 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&temp_proj);
     }
+
+    #[test]
+    fn test_properties_empty_path_keys_blocks_prebuild_validation() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_proj = std::env::temp_dir().join(format!("bh_empty_keys_{}", nanos));
+        let build_dir = temp_proj.join("build");
+        let filters_dir = build_dir.join("filters");
+        std::fs::create_dir_all(&filters_dir).unwrap();
+        std::fs::write(
+            build_dir.join("build.xml"),
+            "<project default=\"development-package\"><target name=\"development-package\"/></project>\r\n",
+        )
+        .unwrap();
+
+        let prop_file = filters_dir.join("development.properties");
+        std::fs::write(
+            &prop_file,
+            concat!(
+                "#tomcat\r\n",
+                "tomcatRoot=\r\n",
+                "#deploy\r\n",
+                "deployDirRoot=   \r\n",
+                "filter.shellscript.baseDirectory.value=\r\n",
+                "contextPath=\r\n",
+                "pom.db.user.value=sa\r\n"
+            ),
+        )
+        .unwrap();
+
+        let val = validate_target_build_path(
+            &temp_proj.to_string_lossy(),
+            "development-package",
+            Some("C:\\bh_t\\e"),
+            None,
+        );
+        assert!(!val.is_valid, "Validation must block build when path keys are empty");
+        assert!(val.empty_path_keys.contains(&"tomcatRoot".to_string()));
+        assert!(val.empty_path_keys.contains(&"deployDirRoot".to_string()));
+        assert!(val
+            .empty_path_keys
+            .contains(&"filter.shellscript.baseDirectory.value".to_string()));
+        assert!(
+            !val.empty_path_keys.contains(&"contextPath".to_string()),
+            "Non-filesystem contextPath must not be flagged"
+        );
+        assert!(val.summary.contains("tomcatRoot"));
+
+        let _ = std::fs::remove_dir_all(&temp_proj);
+    }
+
+    #[test]
+    fn test_auto_config_updates_tomcat_root_and_deploy_dir_root_and_passes_validation() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let ws_root = std::env::temp_dir().join(format!("bh_tc_ws_{}", nanos));
+        let tomcat_dir = ws_root.join("apache-tomcat-11.0.23");
+        let proj_dir = ws_root.join("my-web-proj");
+        let build_dir = proj_dir.join("build");
+        let filters_dir = build_dir.join("filters");
+        std::fs::create_dir_all(tomcat_dir.join("bin")).unwrap();
+        std::fs::create_dir_all(&filters_dir).unwrap();
+
+        std::fs::write(
+            build_dir.join("build.xml"),
+            "<project default=\"development-package\"><property file=\"filters/development.properties\"/><target name=\"development-package\"/></project>\r\n",
+        )
+        .unwrap();
+        let prop_file = filters_dir.join("development.properties");
+        std::fs::write(
+            &prop_file,
+            concat!(
+                "#tomcat\r\n",
+                "tomcatRoot=\r\n",
+                "\r\n",
+                "#deploy\r\n",
+                "deployDirRoot=\r\n",
+                "filter.shellscript.baseDirectory.value=C:/old/target\r\n",
+                "filter.shellscript.javaHome.value=C:/old/jdk\r\n"
+            ),
+        )
+        .unwrap();
+
+        let insp_before = inspect_target_files_with_target(
+            &proj_dir.to_string_lossy(),
+            "development-package",
+            Some("C:\\bh_t\\w"),
+        );
+        assert!(insp_before.has_tomcat_root);
+        assert!(insp_before.has_deploy_dir_root);
+        assert!(insp_before.tomcat_root_value.is_none());
+        assert!(insp_before.deploy_dir_root_value.is_none());
+        assert!(!insp_before.empty_path_keys.is_empty());
+
+        let auto_res = run_auto_config_with_target_and_roots(
+            &proj_dir.to_string_lossy(),
+            "development-package",
+            None,
+            Some("C:\\bh_t\\w"),
+            Some(&tomcat_dir.to_string_lossy()),
+            Some(&ws_root.to_string_lossy()),
+        )
+        .unwrap();
+        assert!(auto_res.success);
+        assert!(auto_res.properties_updated);
+
+        let updated_text = std::fs::read_to_string(&prop_file).unwrap();
+        let expected_tc = tomcat_dir.to_string_lossy().replace('\\', "/");
+        let expected_dep = ws_root.to_string_lossy().replace('\\', "/");
+        assert!(
+            updated_text.contains(&format!("tomcatRoot={}", expected_tc)),
+            "Updated properties missing expected tomcatRoot: {}",
+            updated_text
+        );
+        assert!(
+            updated_text.contains(&format!("deployDirRoot={}", expected_dep)),
+            "Updated properties missing expected deployDirRoot: {}",
+            updated_text
+        );
+
+        let val_after = validate_target_build_path(
+            &proj_dir.to_string_lossy(),
+            "development-package",
+            Some("C:\\bh_t\\w"),
+            None,
+        );
+        assert!(
+            val_after.empty_path_keys.is_empty(),
+            "Expected no empty path keys after Auto Config, found: {:?}",
+            val_after.empty_path_keys
+        );
+        assert!(val_after.is_valid, "Validation failed after Auto Config: {:?}", val_after.errors);
+
+        let _ = std::fs::remove_dir_all(&ws_root);
+    }
 }

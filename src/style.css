@@ -1653,6 +1653,19 @@ input[type="submit"]:disabled {
         user-select: text;
       }
 
+      .autoconfig-path-edit-row {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        width: 100%;
+        min-width: 0;
+      }
+
+      .autoconfig-path-edit-row .input-path {
+        flex: 1 1 0;
+        min-width: 0;
+      }
+
       .autoconfig-table {
         width: 100%;
         table-layout: fixed;

@@ -74,6 +74,20 @@ pub struct PostBuildInspection {
     pub log_file_path: Option<String>,
     pub app_log_file_path: Option<String>,
     pub log_folder_path: Option<String>,
+    #[serde(default)]
+    pub has_tomcat_root: bool,
+    #[serde(default)]
+    pub tomcat_root_value: Option<String>,
+    #[serde(default)]
+    pub tomcat_root_suggested: Option<String>,
+    #[serde(default)]
+    pub has_deploy_dir_root: bool,
+    #[serde(default)]
+    pub deploy_dir_root_value: Option<String>,
+    #[serde(default)]
+    pub deploy_dir_root_suggested: Option<String>,
+    #[serde(default)]
+    pub empty_path_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +155,10 @@ pub struct TargetPathValidation {
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
     pub summary: String,
+    #[serde(default)]
+    pub empty_path_keys: Vec<String>,
+    #[serde(default)]
+    pub properties_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1751,6 +1769,23 @@ pub fn validate_target_build_path(
         ));
     }
 
+    let empty_path_keys = prop_file
+        .as_deref()
+        .map(find_empty_properties_path_keys)
+        .unwrap_or_default();
+    if !empty_path_keys.is_empty() {
+        let prop_name = prop_file
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "target .properties".to_string());
+        errors.push(format!(
+            "Empty path key(s) in '{}': {}. Please fill them or run Auto Config before building.",
+            prop_name,
+            empty_path_keys.join(", ")
+        ));
+    }
+
     let is_valid = errors.is_empty();
     let severity = if !is_valid {
         "error".to_string()
@@ -1796,7 +1831,225 @@ pub fn validate_target_build_path(
         errors,
         warnings,
         summary,
+        empty_path_keys,
+        properties_file: prop_file.map(|p| format_display_windows_path(&p)),
     }
+}
+
+/// Return true if a `.properties` key represents a filesystem path / root / folder configuration.
+pub fn is_path_property_key(key: &str) -> bool {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    if matches!(
+        lower.as_str(),
+        "tomcatroot"
+            | "deploydirroot"
+            | "filter.shellscript.basedirectory.value"
+            | "pom.log4j.path.value"
+            | "filter.resources.propertieslocation"
+            | "filter.common.errmailbatchpath.value"
+            | "filter.common.errmailwebpath.value"
+    ) || is_java_home_property_key(trimmed)
+    {
+        return true;
+    }
+
+    if lower.contains("contextpath")
+        || lower.ends_with("context.path")
+        || lower.contains("servletpath")
+        || lower.contains("requestpath")
+        || lower.contains("url")
+        || lower.contains("uri")
+    {
+        return false;
+    }
+
+    let without_val = lower.strip_suffix(".value").unwrap_or(&lower);
+    let base = without_val.trim_end_matches(|c: char| c.is_ascii_digit());
+    let last_seg = base.rsplit(['.', '_']).next().unwrap_or(base);
+    [
+        "root",
+        "dir",
+        "dirroot",
+        "directory",
+        "folder",
+        "home",
+        "location",
+        "path",
+    ]
+    .iter()
+    .any(|suf| last_seg.ends_with(suf) || base.ends_with(suf))
+}
+
+/// Return whether a `.properties` key exists on any active (non-comment) line (case-insensitive).
+pub fn property_key_exists(properties_file: &Path, target_key: &str) -> bool {
+    let Ok(bytes) = fs::read(properties_file) else {
+        return false;
+    };
+    let (text, _) = detect_and_decode_text(&bytes);
+    text.lines().any(|line| {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            return false;
+        }
+        trimmed
+            .find('=')
+            .map(|idx| trimmed[..idx].trim().eq_ignore_ascii_case(target_key))
+            .unwrap_or(false)
+    })
+}
+
+/// Inspect a `.properties` file and return all path-type keys whose assigned value is empty.
+pub fn find_empty_properties_path_keys(properties_file: &Path) -> Vec<String> {
+    let Ok(bytes) = fs::read(properties_file) else {
+        return Vec::new();
+    };
+    let (text, _) = detect_and_decode_text(&bytes);
+    let mut empty_keys = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        if let Some(idx) = trimmed.find('=') {
+            let key = trimmed[..idx].trim();
+            let val = trimmed[idx + 1..].trim();
+            if is_path_property_key(key) && val.is_empty() {
+                let lower = key.to_lowercase();
+                if seen.insert(lower) {
+                    empty_keys.push(key.to_string());
+                }
+            }
+        }
+    }
+    empty_keys
+}
+
+fn format_forward_slash_dir(path: &Path) -> String {
+    format_display_windows_path(path)
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn scan_dir_for_tomcat_candidates(parent_dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(parent_dir) else {
+        return;
+    };
+    let mut matches: Vec<PathBuf> = rd
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| {
+            if !p.is_dir() {
+                return false;
+            }
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            (name.starts_with("apache-tomcat") || name.starts_with("tomcat"))
+                && (p.join("bin").is_dir() || p.join("lib").is_dir() || p.join("conf").is_dir())
+        })
+        .collect();
+    matches.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    out.extend(matches);
+}
+
+/// Auto-detect Tomcat installation directory from saved settings, ancestor folders, env vars, or standard drives.
+pub fn detect_tomcat_root_for_project(project_path: &str) -> Option<String> {
+    if let Some(saved) = crate::modules::settings::get_saved_tomcat_root() {
+        let p = PathBuf::from(saved.replace('/', "\\"));
+        if p.is_dir() {
+            return Some(format_forward_slash_dir(&p));
+        }
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let clean_proj = project_path.trim().trim_matches('"').replace('/', "\\");
+    let mut cur_opt = Path::new(&clean_proj).parent();
+    for _ in 0..3 {
+        if let Some(anc) = cur_opt {
+            scan_dir_for_tomcat_candidates(anc, &mut candidates);
+            cur_opt = anc.parent();
+        } else {
+            break;
+        }
+    }
+
+    for env_key in ["CATALINA_HOME", "TOMCAT_HOME", "TOMCAT_ROOT"] {
+        if let Ok(val) = std::env::var(env_key) {
+            let p = PathBuf::from(val.trim().trim_matches('"'));
+            if p.is_dir() {
+                candidates.push(p);
+            }
+        }
+    }
+
+    for base in [
+        "C:\\",
+        "D:\\",
+        "C:\\Program Files\\Apache Software Foundation",
+        "C:\\Program Files (x86)\\Apache Software Foundation",
+    ] {
+        scan_dir_for_tomcat_candidates(Path::new(base), &mut candidates);
+    }
+
+    candidates
+        .into_iter()
+        .find(|p| p.is_dir())
+        .map(|p| format_forward_slash_dir(&p))
+}
+
+/// Auto-detect deploy root directory from saved settings, parent workspace folder, or standard eclipse workspace.
+pub fn detect_deploy_dir_root_for_project(project_path: &str) -> Option<String> {
+    if let Some(saved) = crate::modules::settings::get_saved_deploy_dir_root() {
+        let p = PathBuf::from(saved.replace('/', "\\"));
+        if p.is_dir() {
+            return Some(format_forward_slash_dir(&p));
+        }
+    }
+
+    let clean_proj = project_path.trim().trim_matches('"').replace('/', "\\");
+    if let Some(parent) = Path::new(&clean_proj).parent() {
+        if parent.is_dir() {
+            return Some(format_forward_slash_dir(parent));
+        }
+    }
+
+    let eclipse_ws = Path::new("C:\\eclipse\\workspace");
+    if eclipse_ws.is_dir() {
+        return Some(format_forward_slash_dir(eclipse_ws));
+    }
+
+    None
+}
+
+fn resolve_root_property_value(
+    override_val: Option<&str>,
+    current_val: &str,
+    detector: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    if let Some(ovr) = override_val
+        .map(|s| s.trim().trim_matches('"'))
+        .filter(|s| !s.is_empty())
+    {
+        let clean = ovr.replace('\\', "/").trim_end_matches('/').to_string();
+        return Some(escape_properties_value(&clean));
+    }
+
+    let cur_decoded = unescape_properties_value(current_val);
+    let cur_trim = cur_decoded.trim();
+    if !cur_trim.is_empty() && Path::new(&cur_trim.replace('/', "\\")).is_dir() {
+        let clean = cur_trim.replace('\\', "/").trim_end_matches('/').to_string();
+        return Some(escape_properties_value(&clean));
+    }
+
+    detector().map(|d| escape_properties_value(&d))
 }
 
 /// Check and fix project paths, optional custom target build path, and (optionally) Java Home keys
@@ -1807,6 +2060,26 @@ fn update_properties_file_paths(
     active_java_home: Option<&str>,
     custom_target_path: Option<&str>,
     update_java: bool,
+) -> bool {
+    update_properties_file_paths_with_roots(
+        prop_file,
+        project_path,
+        active_java_home,
+        custom_target_path,
+        update_java,
+        None,
+        None,
+    )
+}
+
+fn update_properties_file_paths_with_roots(
+    prop_file: &Path,
+    project_path: &str,
+    active_java_home: Option<&str>,
+    custom_target_path: Option<&str>,
+    update_java: bool,
+    tomcat_root_override: Option<&str>,
+    deploy_dir_root_override: Option<&str>,
 ) -> bool {
     let bytes = match fs::read(prop_file) {
         Ok(b) => b,
@@ -1916,6 +2189,28 @@ fn update_properties_file_paths(
                 if let Some(ref js) = java_slash {
                     if val != js {
                         new_val = Some(js.clone());
+                    }
+                }
+            } else if key.eq_ignore_ascii_case("tomcatRoot") {
+                if update_java {
+                    if let Some(resolved) = resolve_root_property_value(tomcat_root_override, val, || {
+                        detect_tomcat_root_for_project(project_path)
+                    }) {
+                        if val != resolved {
+                            new_val = Some(resolved);
+                        }
+                    }
+                }
+            } else if key.eq_ignore_ascii_case("deployDirRoot") {
+                if update_java {
+                    if let Some(resolved) =
+                        resolve_root_property_value(deploy_dir_root_override, val, || {
+                            detect_deploy_dir_root_for_project(project_path)
+                        })
+                    {
+                        if val != resolved {
+                            new_val = Some(resolved);
+                        }
                     }
                 }
             } else if key == "filter.shellscript.baseDirectory.value" {
@@ -2126,6 +2421,25 @@ pub fn run_auto_config_with_target(
     java_home: Option<&str>,
     custom_target_path: Option<&str>,
 ) -> Result<AutoConfigResult, String> {
+    run_auto_config_with_target_and_roots(
+        project_path,
+        target,
+        java_home,
+        custom_target_path,
+        None,
+        None,
+    )
+}
+
+/// Apply explicit Auto Config supporting optional custom target path plus `tomcatRoot` and `deployDirRoot`.
+pub fn run_auto_config_with_target_and_roots(
+    project_path: &str,
+    target: &str,
+    java_home: Option<&str>,
+    custom_target_path: Option<&str>,
+    tomcat_root: Option<&str>,
+    deploy_dir_root: Option<&str>,
+) -> Result<AutoConfigResult, String> {
     let build_dir = find_build_dir(project_path).ok_or_else(|| {
         format!(
             "Cannot find build.xml in '{}' or its 'build' subfolder",
@@ -2177,12 +2491,18 @@ pub fn run_auto_config_with_target(
     let prop_str = prop_path.as_ref().map(|p| p.to_string_lossy().to_string());
 
     if let Some(ref pp) = prop_path {
-        if update_properties_file_paths(
+        let _ = crate::modules::settings::set_saved_tomcat_and_deploy_roots(
+            tomcat_root,
+            deploy_dir_root,
+        );
+        if update_properties_file_paths_with_roots(
             pp,
             project_path,
             active_java_home.as_deref(),
             custom_arg,
             true,
+            tomcat_root,
+            deploy_dir_root,
         ) {
             properties_updated = true;
             let prop_name = pp
@@ -2200,6 +2520,28 @@ pub fn run_auto_config_with_target(
                     "{} target -> {}",
                     prop_name, effective_target_slash
                 ));
+            }
+            if property_key_exists(pp, "tomcatRoot") {
+                if let Some(tv) = extract_property_value_case_insensitive(pp, "tomcatRoot") {
+                    if !tv.trim().is_empty() {
+                        let _ = crate::modules::settings::set_saved_tomcat_and_deploy_roots(
+                            Some(&tv),
+                            None,
+                        );
+                        changes.push(format!("{} tomcatRoot -> {}", prop_name, tv));
+                    }
+                }
+            }
+            if property_key_exists(pp, "deployDirRoot") {
+                if let Some(dv) = extract_property_value_case_insensitive(pp, "deployDirRoot") {
+                    if !dv.trim().is_empty() {
+                        let _ = crate::modules::settings::set_saved_tomcat_and_deploy_roots(
+                            None,
+                            Some(&dv),
+                        );
+                        changes.push(format!("{} deployDirRoot -> {}", prop_name, dv));
+                    }
+                }
             }
         }
     }
@@ -2237,6 +2579,26 @@ pub fn extract_property_value(properties_file: &Path, target_key: &str) -> Optio
             let key = trimmed[..idx].trim();
             let val = trimmed[idx + 1..].trim();
             if key == target_key {
+                return Some(unescape_properties_value(val));
+            }
+        }
+    }
+    None
+}
+
+fn extract_property_value_case_insensitive(properties_file: &Path, target_key: &str) -> Option<String> {
+    let bytes = fs::read(properties_file).ok()?;
+    let (text, _) = detect_and_decode_text(&bytes);
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        if let Some(idx) = trimmed.find('=') {
+            let key = trimmed[..idx].trim();
+            let val = trimmed[idx + 1..].trim();
+            if key.eq_ignore_ascii_case(target_key) {
                 return Some(unescape_properties_value(val));
             }
         }
@@ -4769,6 +5131,41 @@ pub fn inspect_target_files_with_target(
         .map(|d| d.to_string_lossy().replace('/', "\\"))
     });
 
+    let has_tomcat_root = prop_file
+        .as_deref()
+        .map(|p| property_key_exists(p, "tomcatRoot"))
+        .unwrap_or(false);
+    let tomcat_root_value = prop_file
+        .as_deref()
+        .and_then(|p| extract_property_value_case_insensitive(p, "tomcatRoot"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let tomcat_root_suggested = if has_tomcat_root {
+        detect_tomcat_root_for_project(project_path)
+    } else {
+        None
+    };
+
+    let has_deploy_dir_root = prop_file
+        .as_deref()
+        .map(|p| property_key_exists(p, "deployDirRoot"))
+        .unwrap_or(false);
+    let deploy_dir_root_value = prop_file
+        .as_deref()
+        .and_then(|p| extract_property_value_case_insensitive(p, "deployDirRoot"))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let deploy_dir_root_suggested = if has_deploy_dir_root {
+        detect_deploy_dir_root_for_project(project_path)
+    } else {
+        None
+    };
+
+    let empty_path_keys = prop_file
+        .as_deref()
+        .map(find_empty_properties_path_keys)
+        .unwrap_or_default();
+
     PostBuildInspection {
         properties_file: prop_file.map(|p| p.to_string_lossy().to_string()),
         base_directory: base_dir,
@@ -4782,6 +5179,13 @@ pub fn inspect_target_files_with_target(
         log_file_path,
         app_log_file_path,
         log_folder_path,
+        has_tomcat_root,
+        tomcat_root_value,
+        tomcat_root_suggested,
+        has_deploy_dir_root,
+        deploy_dir_root_value,
+        deploy_dir_root_suggested,
+        empty_path_keys,
     }
 }
 
