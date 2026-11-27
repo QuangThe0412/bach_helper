@@ -80,14 +80,14 @@
         <div class="toolbar-row dev-path-row">
           <label for="dev-path-log4j" class="row-label" title="stcliblog4j.properties path">Log4j:</label>
           <input id="dev-path-log4j" type="text" class="input-path input-dev-path" readonly
-            placeholder="(Not found)" />
+            placeholder="Select a project directory..." />
           <div class="dev-path-actions">
             <span id="badge-dev-log4j" class="badge badge-gray dev-path-badge">N/A</span>
             <button id="btn-open-dev-log4j" type="button" class="win95-btn" disabled>Open</button>
           </div>
           <label for="dev-path-db" class="row-label toolbar-right-label" title="database.properties path">DB Props:</label>
           <input id="dev-path-db" type="text" class="input-path input-dev-path" readonly
-            placeholder="(Not found)" />
+            placeholder="Select a project directory..." />
           <div class="dev-path-actions">
             <span id="badge-dev-db" class="badge badge-gray dev-path-badge">N/A</span>
             <button id="btn-open-dev-db" type="button" class="win95-btn" disabled>Open</button>
@@ -96,14 +96,14 @@
         <div class="toolbar-row dev-path-row">
           <label for="dev-path-proploc" class="row-label" title="propertie.location path">Prop Loc:</label>
           <input id="dev-path-proploc" type="text" class="input-path input-dev-path" readonly
-            placeholder="(Not found)" />
+            placeholder="Select a project directory..." />
           <div class="dev-path-actions">
             <span id="badge-dev-proploc" class="badge badge-gray dev-path-badge">N/A</span>
             <button id="btn-open-dev-proploc" type="button" class="win95-btn" disabled>Open</button>
           </div>
           <label for="dev-path-setbat" class="row-label toolbar-right-label" title="SetBatchPath.bat path">SetBatch:</label>
           <input id="dev-path-setbat" type="text" class="input-path input-dev-path" readonly
-            placeholder="(Not found)" />
+            placeholder="Select a project directory..." />
           <div class="dev-path-actions">
             <span id="badge-dev-setbat" class="badge badge-gray dev-path-badge">N/A</span>
             <button id="btn-open-dev-setbat" type="button" class="win95-btn" disabled>Open</button>
@@ -113,14 +113,14 @@
 
       <!-- Row 2: Mode, Target Selection & Build Button -->
       <div class="toolbar-row build-control-row">
-        <label for="select-run-mode" class="row-label row-label-short">Mode:</label>
+        <label for="select-run-mode" class="row-label">Mode:</label>
         <select id="select-run-mode" class="select-run-mode"
           title="Switch between Production (Ant Build) and Dev (Direct Eclipse/Source) mode">
           <option value="prod">Production</option>
           <option value="dev">Dev</option>
         </select>
 
-        <label for="select-ant-target" class="row-label">Target:</label>
+        <label for="select-ant-target" class="row-label row-label-short">Target:</label>
         <select id="select-ant-target" class="select-target">
           <option value="">-- Select a project to load targets --</option>
         </select>

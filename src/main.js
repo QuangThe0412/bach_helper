@@ -757,8 +757,14 @@ function syncUIToActiveTab() {
   const inputBatFilter = document.getElementById('input-bat-filter');
 
   if (inputBatFolder) {
-    inputBatFolder.value = tab.batFolder || '';
-    inputBatFolder.title = tab.batFolder || '';
+    const searchedBat = getSearchedBatFolderPath(tab);
+    const displayBat = tab.batFolder || searchedBat || '';
+    inputBatFolder.value = displayBat;
+    inputBatFolder.title = tab.batFolder
+      ? tab.batFolder
+      : searchedBat
+        ? `Not found (searched: ${searchedBat})`
+        : '';
     inputBatFolder.dataset.tabId = tab.id;
   }
   if (btnOpenBat) {
@@ -1175,6 +1181,26 @@ function pruneTabBatSelections(tab) {
   }
 }
 
+function normalizeDisplayWinPath(rawPath) {
+  return String(rawPath || '').trim().replace(/\//g, '\\').replace(/\\+$/, '');
+}
+
+function getSearchedBatFolderPath(tab) {
+  if (!tab || !tab.projectPath) return '';
+  const baseProj = normalizeDisplayWinPath(tab.projectPath);
+  if (!baseProj) return '';
+  if (tab.runMode === 'dev') {
+    if (tab.devInfo && tab.devInfo.bat_folder_expected_path) {
+      return tab.devInfo.bat_folder_expected_path;
+    }
+    return `${baseProj}\\batch\\batfiles`;
+  }
+  const targetBase = normalizeDisplayWinPath(
+    tab.effectiveTargetPath || tab.defaultTargetPath || `${baseProj}\\target`
+  );
+  return targetBase ? `${targetBase}\\batch\\batfiles` : '';
+}
+
 function renderDevPathsUI(tab = getActiveTab()) {
   const panel = document.getElementById('dev-paths-panel');
   if (!panel) return;
@@ -1187,33 +1213,64 @@ function renderDevPathsUI(tab = getActiveTab()) {
   panel.style.display = 'block';
 
   const info = (tab && tab.devInfo) || null;
-  const setField = (valId, badgeId, btnId, pathVal, statusText, badgeClass) => {
+  const setField = (valId, badgeId, btnId, actualPath, expectedPath, statusText, badgeClass) => {
     const valEl = document.getElementById(valId);
     const badgeEl = document.getElementById(badgeId);
     const btnEl = document.getElementById(btnId);
+    const displayPath = actualPath || expectedPath || '';
+    const isMissing = !actualPath && !!displayPath;
     if (valEl) {
       if (valEl.tagName === 'INPUT' || valEl.tagName === 'TEXTAREA') {
-        valEl.value = pathVal || '';
+        valEl.value = displayPath;
       } else {
-        valEl.textContent = pathVal || '(Not found)';
+        valEl.textContent = displayPath || '';
       }
-      valEl.title = pathVal || 'Not found in Dev project';
+      valEl.classList.toggle('is-missing-path', isMissing);
+      valEl.title = actualPath
+        ? actualPath
+        : displayPath
+          ? `Missing file (searched: ${displayPath})`
+          : 'Select a project directory';
     }
     if (badgeEl) {
       badgeEl.textContent = statusText;
       badgeEl.className = `badge ${badgeClass}`;
     }
     if (btnEl) {
-      btnEl.disabled = !pathVal;
-      btnEl.dataset.filePath = pathVal || '';
+      btnEl.disabled = !actualPath;
+      btnEl.dataset.filePath = actualPath || '';
+      btnEl.title = actualPath
+        ? `Open ${actualPath}`
+        : displayPath
+          ? `File not found at: ${displayPath}`
+          : 'No file selected';
     }
   };
 
-  if (!tab || !tab.projectPath || !info) {
-    setField('dev-path-log4j', 'badge-dev-log4j', 'btn-open-dev-log4j', '', 'N/A', 'badge-gray');
-    setField('dev-path-db', 'badge-dev-db', 'btn-open-dev-db', '', 'N/A', 'badge-gray');
-    setField('dev-path-proploc', 'badge-dev-proploc', 'btn-open-dev-proploc', '', 'N/A', 'badge-gray');
-    setField('dev-path-setbat', 'badge-dev-setbat', 'btn-open-dev-setbat', '', 'N/A', 'badge-gray');
+  if (!tab || !tab.projectPath) {
+    setField('dev-path-log4j', 'badge-dev-log4j', 'btn-open-dev-log4j', '', '', 'N/A', 'badge-gray');
+    setField('dev-path-db', 'badge-dev-db', 'btn-open-dev-db', '', '', 'N/A', 'badge-gray');
+    setField('dev-path-proploc', 'badge-dev-proploc', 'btn-open-dev-proploc', '', '', 'N/A', 'badge-gray');
+    setField('dev-path-setbat', 'badge-dev-setbat', 'btn-open-dev-setbat', '', '', 'N/A', 'badge-gray');
+    return;
+  }
+
+  const baseProj = normalizeDisplayWinPath(tab.projectPath);
+  const expLog4j =
+    (info && info.log4j_expected_path) || `${baseProj}\\batch\\properties\\stcliblog4j.properties`;
+  const expDb =
+    (info && info.database_properties_expected_path) ||
+    `${baseProj}\\batch\\properties\\database.properties`;
+  const expPropLoc =
+    (info && info.propertie_location_expected_path) || `${baseProj}\\propertie.location`;
+  const expSetBatch =
+    (info && info.set_batch_path_expected_path) || `${baseProj}\\batch\\SetBatchPath.bat`;
+
+  if (!info) {
+    setField('dev-path-log4j', 'badge-dev-log4j', 'btn-open-dev-log4j', '', expLog4j, 'CHECKING', 'badge-gray');
+    setField('dev-path-db', 'badge-dev-db', 'btn-open-dev-db', '', expDb, 'CHECKING', 'badge-gray');
+    setField('dev-path-proploc', 'badge-dev-proploc', 'btn-open-dev-proploc', '', expPropLoc, 'CHECKING', 'badge-gray');
+    setField('dev-path-setbat', 'badge-dev-setbat', 'btn-open-dev-setbat', '', expSetBatch, 'CHECKING', 'badge-gray');
     return;
   }
 
@@ -1222,6 +1279,7 @@ function renderDevPathsUI(tab = getActiveTab()) {
     'badge-dev-log4j',
     'btn-open-dev-log4j',
     info.log4j_file,
+    expLog4j,
     !info.log4j_file ? 'MISSING' : info.log4j_needs_fix ? 'NEEDS FIX' : 'OK',
     !info.log4j_file ? 'badge-red' : info.log4j_needs_fix ? 'badge-yellow' : 'badge-green'
   );
@@ -1230,6 +1288,7 @@ function renderDevPathsUI(tab = getActiveTab()) {
     'badge-dev-db',
     'btn-open-dev-db',
     info.database_properties_file,
+    expDb,
     info.database_properties_file ? 'FOUND' : 'MISSING',
     info.database_properties_file ? 'badge-green' : 'badge-red'
   );
@@ -1238,13 +1297,14 @@ function renderDevPathsUI(tab = getActiveTab()) {
     'badge-dev-proploc',
     'btn-open-dev-proploc',
     info.propertie_location_file,
+    expPropLoc,
     !info.propertie_location_file
-      ? 'N/A'
+      ? 'MISSING'
       : info.propertie_location_needs_fix
         ? 'NEEDS FIX'
         : 'OK',
     !info.propertie_location_file
-      ? 'badge-gray'
+      ? 'badge-yellow'
       : info.propertie_location_needs_fix
         ? 'badge-yellow'
         : 'badge-green'
@@ -1254,7 +1314,8 @@ function renderDevPathsUI(tab = getActiveTab()) {
     'badge-dev-setbat',
     'btn-open-dev-setbat',
     info.set_batch_path_file,
-    info.set_batch_path_file ? 'FOUND' : 'N/A',
+    expSetBatch,
+    info.set_batch_path_file ? 'FOUND' : 'MISSING',
     info.set_batch_path_file ? 'badge-green' : 'badge-gray'
   );
 }
@@ -1627,11 +1688,14 @@ async function inspectDevProjectForTab(tab, projectPath, expectedSeq = null) {
       const btnOpenBat = document.getElementById('btn-open-bat-dir');
       const btnShowConfig = document.getElementById('btn-show-config');
       if (inputBatFolder) {
-        inputBatFolder.value = tab.batFolder;
+        const searchedBat = getSearchedBatFolderPath(tab);
+        inputBatFolder.value = tab.batFolder || searchedBat || '';
         inputBatFolder.dataset.tabId = tab.id;
         inputBatFolder.title = tab.batFolder
-          ? `Dev Bat Dir: ${tab.batFolder}\nlog4j: ${(devInfo && devInfo.log4j_file) || 'N/A'}`
-          : '';
+          ? `Dev Bat Dir: ${tab.batFolder}\nlog4j: ${(devInfo && devInfo.log4j_file) || (devInfo && devInfo.log4j_expected_path) || 'N/A'}`
+          : searchedBat
+            ? `Missing Dev Bat Dir (searched: ${searchedBat})`
+            : '';
       }
       if (btnOpenBat) {
         btnOpenBat.disabled = !tab.batFolder;
@@ -1781,11 +1845,14 @@ async function inspectTargetBatFilesForTab(tab, projectPath, target, expectedSeq
       const btnOpenBat = document.getElementById('btn-open-bat-dir');
       const btnShowConfig = document.getElementById('btn-show-config');
       if (inputBatFolder) {
-        inputBatFolder.value = tab.batFolder;
+        const searchedBat = getSearchedBatFolderPath(tab);
+        inputBatFolder.value = tab.batFolder || searchedBat || '';
         inputBatFolder.dataset.tabId = tab.id;
         inputBatFolder.title = tab.batFolder
           ? `Base Dir: ${inspection.base_directory || 'N/A'}\nConfig: ${inspection.properties_file || 'N/A'}`
-          : '';
+          : searchedBat
+            ? `Not generated yet (searched: ${searchedBat})`
+            : '';
       }
       if (btnOpenBat) {
         btnOpenBat.disabled = !tab.batFolder;
@@ -4333,32 +4400,51 @@ async function refreshAutoConfigChecks() {
     }
 
     if (propEl) {
-      propEl.textContent = (tab && tab.propertiesFile) || '(Not found for this target)';
-      propEl.title = propEl.textContent;
+      const searchedProdProp =
+        tab && tab.projectPath && tab.selectedTarget
+          ? `${normalizeDisplayWinPath(tab.buildDir || tab.projectPath)}\\filters\\${tab.selectedTarget}.properties`
+          : '';
+      const propDisplay =
+        (tab && tab.propertiesFile) ||
+        (searchedProdProp ? `${searchedProdProp} [Missing]` : '(Select a project/target)');
+      propEl.textContent = propDisplay;
+      propEl.title = (tab && tab.propertiesFile) || searchedProdProp || propDisplay;
     }
 
     if (isDev) {
       const devInsp = inspection || (tab && tab.devInfo) || null;
+      const baseProj = tab && tab.projectPath ? normalizeDisplayWinPath(tab.projectPath) : '';
       if (devLog4jEl) {
-        const lp = (devInsp && devInsp.log4j_file) || '(Not found)';
-        devLog4jEl.textContent =
-          devInsp && devInsp.log4j_file
-            ? `${lp} [${devInsp.log4j_needs_fix ? 'Needs / fix' : 'OK'}]`
-            : lp;
-        devLog4jEl.title = lp;
+        const lpActual = devInsp && devInsp.log4j_file;
+        const lpExp =
+          (devInsp && devInsp.log4j_expected_path) ||
+          (baseProj ? `${baseProj}\\batch\\properties\\stcliblog4j.properties` : '');
+        devLog4jEl.textContent = lpActual
+          ? `${lpActual} [${devInsp.log4j_needs_fix ? 'Needs / fix' : 'OK'}]`
+          : lpExp
+            ? `${lpExp} [Missing]`
+            : '-';
+        devLog4jEl.title = lpActual || lpExp || '-';
       }
       if (devPropLocEl) {
-        const pl = (devInsp && devInsp.propertie_location_file) || '(Not found)';
-        devPropLocEl.textContent =
-          devInsp && devInsp.propertie_location_file
-            ? `${pl} [${devInsp.propertie_location_needs_fix ? 'Needs fix' : 'OK'}]`
-            : pl;
-        devPropLocEl.title = pl;
+        const plActual = devInsp && devInsp.propertie_location_file;
+        const plExp =
+          (devInsp && devInsp.propertie_location_expected_path) ||
+          (baseProj ? `${baseProj}\\propertie.location` : '');
+        devPropLocEl.textContent = plActual
+          ? `${plActual} [${devInsp.propertie_location_needs_fix ? 'Needs fix' : 'OK'}]`
+          : plExp
+            ? `${plExp} [Missing]`
+            : '-';
+        devPropLocEl.title = plActual || plExp || '-';
       }
       if (devDbEl) {
-        const dp = (devInsp && devInsp.database_properties_file) || '(Not found)';
-        devDbEl.textContent = dp;
-        devDbEl.title = dp;
+        const dpActual = devInsp && devInsp.database_properties_file;
+        const dpExp =
+          (devInsp && devInsp.database_properties_expected_path) ||
+          (baseProj ? `${baseProj}\\batch\\properties\\database.properties` : '');
+        devDbEl.textContent = dpActual || (dpExp ? `${dpExp} [Missing]` : '-');
+        devDbEl.title = dpActual || dpExp || '-';
       }
     }
 
@@ -5073,8 +5159,22 @@ function setupUIEvents() {
       urlEl.title = urlEl.textContent;
     }
     if (propEl) {
-      propEl.textContent = (info && info.properties_file) || '-';
-      propEl.title = propEl.textContent;
+      let searchedProp = '';
+      if (tab && tab.projectPath) {
+        const baseProj = normalizeDisplayWinPath(tab.projectPath);
+        if (tab.runMode === 'dev') {
+          searchedProp =
+            (tab.devInfo && tab.devInfo.database_properties_expected_path) ||
+            `${baseProj}\\batch\\properties\\database.properties`;
+        } else if (tab.selectedTarget) {
+          searchedProp = `${normalizeDisplayWinPath(tab.buildDir || tab.projectPath)}\\filters\\${tab.selectedTarget}.properties`;
+        }
+      }
+      const propDisplay =
+        (info && info.properties_file) ||
+        (searchedProp ? `${searchedProp} [Missing]` : '-');
+      propEl.textContent = propDisplay;
+      propEl.title = (info && info.properties_file) || searchedProp || '-';
     }
 
     if (warnEl) {

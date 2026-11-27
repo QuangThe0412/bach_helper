@@ -89,16 +89,21 @@ pub struct DevLogAppenderEntry {
 pub struct DevProjectInspection {
     pub project_path: String,
     pub log4j_file: Option<String>,
+    pub log4j_expected_path: Option<String>,
     pub log4j_needs_fix: bool,
     pub log4j_entries: Vec<DevLogAppenderEntry>,
     pub database_properties_file: Option<String>,
+    pub database_properties_expected_path: Option<String>,
     pub propertie_location_file: Option<String>,
+    pub propertie_location_expected_path: Option<String>,
     pub propertie_location_value: Option<String>,
     pub propertie_location_needs_fix: bool,
     pub set_batch_path_file: Option<String>,
+    pub set_batch_path_expected_path: Option<String>,
     pub classes_dir: Option<String>,
     pub lib_dir: Option<String>,
     pub bat_folder: Option<String>,
+    pub bat_folder_expected_path: Option<String>,
     pub bat_files: Vec<BatFileInfo>,
     pub batch_log_name: Option<String>,
     pub app_log_name: Option<String>,
@@ -2598,72 +2603,285 @@ fn select_primary_batch_and_app_logs(entries: &[(String, String)]) -> (Option<St
     (batch_log, app_log)
 }
 
+/// Extract executable path from a Windows shell `open\command` string.
+pub fn extract_exe_from_shell_command(cmd: &str) -> Option<String> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if let Some(after_quote) = trimmed.strip_prefix('"') {
+        if let Some(end_quote) = after_quote.find('"') {
+            let candidate = after_quote[..end_quote].trim();
+            if !candidate.is_empty() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+
+    let lower = trimmed.to_lowercase();
+    if let Some(exe_idx) = lower.find(".exe") {
+        let candidate = trimmed[..exe_idx + 4].trim();
+        if !candidate.is_empty() {
+            return Some(candidate.to_string());
+        }
+    }
+
+    trimmed
+        .split_whitespace()
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_registry_default_str(root_hkey: isize, subkey: &str) -> Option<String> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            hKey: isize,
+            lpSubKey: *const u16,
+            ulOptions: u32,
+            samDesired: u32,
+            phkResult: *mut isize,
+        ) -> i32;
+        fn RegQueryValueExW(
+            hKey: isize,
+            lpValueName: *const u16,
+            lpReserved: *mut u32,
+            lpType: *mut u32,
+            lpData: *mut u8,
+            lpcbData: *mut u32,
+        ) -> i32;
+        fn RegCloseKey(hKey: isize) -> i32;
+    }
+
+    const KEY_READ: u32 = 0x20019;
+    const REG_SZ: u32 = 1;
+    const REG_EXPAND_SZ: u32 = 2;
+
+    let subkey_w: Vec<u16> = OsStr::new(subkey)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut hkey: isize = 0;
+    let status = unsafe { RegOpenKeyExW(root_hkey, subkey_w.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if status != 0 || hkey == 0 {
+        return None;
+    }
+
+    let mut val_type: u32 = 0;
+    let mut data_len: u32 = 0;
+    let q1 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut val_type,
+            std::ptr::null_mut(),
+            &mut data_len,
+        )
+    };
+    if q1 != 0 || data_len < 2 || (val_type != REG_SZ && val_type != REG_EXPAND_SZ) {
+        unsafe { RegCloseKey(hkey) };
+        return None;
+    }
+
+    let mut buf = vec![0u16; (data_len as usize).div_ceil(2)];
+    let q2 = unsafe {
+        RegQueryValueExW(
+            hkey,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            &mut val_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut data_len,
+        )
+    };
+    unsafe { RegCloseKey(hkey) };
+    if q2 != 0 {
+        return None;
+    }
+
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    let raw = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+    if raw.is_empty() {
+        None
+    } else {
+        Some(raw)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn collect_registered_exe_candidates(exe_name: &str, out: &mut Vec<PathBuf>) {
+    const HKEY_CLASSES_ROOT: isize = -2147483648;
+    const HKEY_CURRENT_USER: isize = -2147483647;
+    const HKEY_LOCAL_MACHINE: isize = -2147483646;
+
+    let app_paths_subkey = format!(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{}",
+        exe_name
+    );
+    let wow_subkey = format!(
+        "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{}",
+        exe_name
+    );
+    for (root, key) in [
+        (HKEY_CURRENT_USER, app_paths_subkey.as_str()),
+        (HKEY_LOCAL_MACHINE, app_paths_subkey.as_str()),
+        (HKEY_LOCAL_MACHINE, wow_subkey.as_str()),
+    ] {
+        if let Some(val) = read_windows_registry_default_str(root, key) {
+            if let Some(exe) = extract_exe_from_shell_command(&val) {
+                out.push(PathBuf::from(exe));
+            }
+        }
+    }
+
+    let app_cmd_subkey = format!("Applications\\{}\\shell\\open\\command", exe_name);
+    if let Some(val) = read_windows_registry_default_str(HKEY_CLASSES_ROOT, &app_cmd_subkey) {
+        if let Some(exe) = extract_exe_from_shell_command(&val) {
+            out.push(PathBuf::from(exe));
+        }
+    }
+}
+
+/// Select the highest-priority existing text editor executable across Sakura -> Notepad++ -> Notepad.
+pub fn resolve_preferred_text_editor_from_candidates(
+    sakura_candidates: &[PathBuf],
+    npp_candidates: &[PathBuf],
+    notepad_candidates: &[PathBuf],
+) -> String {
+    for group in [sakura_candidates, npp_candidates, notepad_candidates] {
+        for cand in group {
+            if cand.is_file() {
+                return cand.to_string_lossy().to_string();
+            }
+        }
+    }
+    "notepad.exe".to_string()
+}
+
+/// Resolve preferred text editor executable on Windows: Sakura -> Notepad++ -> OS Notepad.
+pub fn resolve_preferred_text_editor() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        let mut sakura_candidates: Vec<PathBuf> = Vec::new();
+        let mut npp_candidates: Vec<PathBuf> = Vec::new();
+        let mut notepad_candidates: Vec<PathBuf> = Vec::new();
+
+        collect_registered_exe_candidates("sakura.exe", &mut sakura_candidates);
+        collect_registered_exe_candidates("notepad++.exe", &mut npp_candidates);
+
+        if let Some(path_os) = std::env::var_os("PATH") {
+            for dir in std::env::split_paths(&path_os) {
+                sakura_candidates.push(dir.join("sakura.exe"));
+                npp_candidates.push(dir.join("notepad++.exe"));
+            }
+        }
+
+        let pf = std::env::var("ProgramFiles").ok();
+        let pf86 = std::env::var("ProgramFiles(x86)").ok();
+        let local_app = std::env::var("LOCALAPPDATA").ok();
+        let user_prof = std::env::var("USERPROFILE").ok();
+
+        for base in pf86.iter().chain(pf.iter()) {
+            let bp = Path::new(base);
+            sakura_candidates.push(bp.join("sakura").join("sakura.exe"));
+            sakura_candidates.push(bp.join("SakuraEditor").join("sakura.exe"));
+            npp_candidates.push(bp.join("Notepad++").join("notepad++.exe"));
+        }
+        if let Some(ref la) = local_app {
+            let lap = Path::new(la);
+            sakura_candidates.push(lap.join("Programs").join("sakura").join("sakura.exe"));
+            sakura_candidates.push(lap.join("sakura").join("sakura.exe"));
+            npp_candidates.push(lap.join("Programs").join("Notepad++").join("notepad++.exe"));
+            npp_candidates.push(lap.join("Notepad++").join("notepad++.exe"));
+        }
+        if let Some(ref up) = user_prof {
+            let upp = Path::new(up);
+            sakura_candidates.push(upp.join("scoop").join("shims").join("sakura.exe"));
+            sakura_candidates.push(
+                upp.join("scoop")
+                    .join("apps")
+                    .join("sakura")
+                    .join("current")
+                    .join("sakura.exe"),
+            );
+            npp_candidates.push(upp.join("scoop").join("shims").join("notepad++.exe"));
+            npp_candidates.push(
+                upp.join("scoop")
+                    .join("apps")
+                    .join("notepadplusplus")
+                    .join("current")
+                    .join("notepad++.exe"),
+            );
+        }
+
+        for root in ["C:\\", "D:\\"] {
+            let rp = Path::new(root);
+            sakura_candidates.push(rp.join("sakura").join("sakura.exe"));
+            sakura_candidates.push(rp.join("tools").join("sakura").join("sakura.exe"));
+            npp_candidates.push(rp.join("Notepad++").join("notepad++.exe"));
+        }
+
+        if let Ok(win_dir) = std::env::var("WINDIR") {
+            let wp = Path::new(&win_dir);
+            notepad_candidates.push(wp.join("System32").join("notepad.exe"));
+            notepad_candidates.push(wp.join("notepad.exe"));
+        }
+
+        resolve_preferred_text_editor_from_candidates(
+            &sakura_candidates,
+            &npp_candidates,
+            &notepad_candidates,
+        )
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        "notepad.exe".to_string()
+    }
+}
+
+/// Return true for binary/image file extensions that should still open with the OS shell handler.
+pub fn is_binary_os_default_extension(path: &Path) -> bool {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "bmp"
+            | "webp"
+            | "ico"
+            | "svg"
+            | "pdf"
+            | "zip"
+            | "7z"
+            | "rar"
+            | "xls"
+            | "xlsx"
+            | "doc"
+            | "docx"
+            | "exe"
+            | "msi"
+    )
+}
+
 /// Resolve the OS default application registered for `.txt` files (never executes `.bat`!).
 pub fn resolve_default_txt_editor() -> Option<String> {
     #[cfg(target_os = "windows")]
     {
-        use std::ffi::OsStr;
-        use std::os::windows::ffi::OsStrExt;
-
-        #[link(name = "shlwapi")]
-        extern "system" {
-            fn AssocQueryStringW(
-                flags: u32,
-                str_type: u32,
-                pszAssoc: *const u16,
-                pszExtra: *const u16,
-                pszOut: *mut u16,
-                pcchOut: *mut u32,
-            ) -> i32;
-        }
-
-        const ASSOCSTR_EXECUTABLE: u32 = 2;
-        let ext: Vec<u16> = OsStr::new(".txt")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-        let verb: Vec<u16> = OsStr::new("open")
-            .encode_wide()
-            .chain(std::iter::once(0))
-            .collect();
-
-        unsafe {
-            let mut len: u32 = 0;
-            let _ = AssocQueryStringW(
-                0,
-                ASSOCSTR_EXECUTABLE,
-                ext.as_ptr(),
-                verb.as_ptr(),
-                std::ptr::null_mut(),
-                &mut len,
-            );
-            if len > 0 {
-                let mut buf = vec![0u16; len as usize];
-                let hr = AssocQueryStringW(
-                    0,
-                    ASSOCSTR_EXECUTABLE,
-                    ext.as_ptr(),
-                    verb.as_ptr(),
-                    buf.as_mut_ptr(),
-                    &mut len,
-                );
-                if hr == 0 {
-                    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                    let exe = String::from_utf16_lossy(&buf[..end]).trim().to_string();
-                    if !exe.is_empty() && Path::new(&exe).is_file() {
-                        return Some(exe);
-                    }
-                }
-            }
-        }
-
-        if let Ok(win_dir) = std::env::var("WINDIR") {
-            let np = Path::new(&win_dir).join("notepad.exe");
-            if np.is_file() {
-                return Some(np.to_string_lossy().to_string());
-            }
-        }
-        Some("notepad.exe".to_string())
+        Some(resolve_preferred_text_editor())
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -2672,7 +2890,7 @@ pub fn resolve_default_txt_editor() -> Option<String> {
     }
 }
 
-/// Open a file purely as plain text using the OS default editor for `.txt` files.
+/// Open a file purely as plain text using preferred editor priority (Sakura -> Notepad++ -> OS Notepad).
 /// Never executes `.bat` scripts and never modifies original file bytes or encoding.
 pub fn open_file_with_default_text_editor(path: &str) -> Result<String, String> {
     let clean = path.trim().trim_matches('"');
@@ -2688,7 +2906,7 @@ pub fn open_file_with_default_text_editor(path: &str) -> Result<String, String> 
 
     #[cfg(target_os = "windows")]
     {
-        let editor = resolve_default_txt_editor().unwrap_or_else(|| "notepad.exe".to_string());
+        let editor = resolve_preferred_text_editor();
         Command::new(&editor)
             .arg(&target_str)
             .spawn()
@@ -2747,6 +2965,10 @@ pub fn open_file_with_os_default(path: &str) -> Result<String, String> {
 
     #[cfg(target_os = "windows")]
     {
+        if !is_binary_os_default_extension(p) {
+            return open_file_with_default_text_editor(&target_str);
+        }
+
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
 
@@ -3362,20 +3584,36 @@ pub fn inspect_dev_project(project_path: &str) -> DevProjectInspection {
     let base_proj = normalize_dev_project_root(project_path);
     let proj_display = format_display_windows_path(&base_proj);
 
+    let default_props_dir = base_proj.join("batch").join("properties");
     if !base_proj.is_dir() {
         return DevProjectInspection {
             project_path: proj_display,
             log4j_file: None,
+            log4j_expected_path: Some(format_display_windows_path(
+                &default_props_dir.join("stcliblog4j.properties"),
+            )),
             log4j_needs_fix: false,
             log4j_entries: Vec::new(),
             database_properties_file: None,
+            database_properties_expected_path: Some(format_display_windows_path(
+                &default_props_dir.join("database.properties"),
+            )),
             propertie_location_file: None,
+            propertie_location_expected_path: Some(format_display_windows_path(
+                &base_proj.join("propertie.location"),
+            )),
             propertie_location_value: None,
             propertie_location_needs_fix: false,
             set_batch_path_file: None,
+            set_batch_path_expected_path: Some(format_display_windows_path(
+                &base_proj.join("batch").join("SetBatchPath.bat"),
+            )),
             classes_dir: None,
             lib_dir: None,
             bat_folder: None,
+            bat_folder_expected_path: Some(format_display_windows_path(
+                &base_proj.join("batch").join("batfiles"),
+            )),
             bat_files: Vec::new(),
             batch_log_name: None,
             app_log_name: None,
@@ -3405,6 +3643,21 @@ pub fn inspect_dev_project(project_path: &str) -> DevProjectInspection {
         log4j_pb.as_deref(),
         db_pb.as_deref(),
     );
+    let log4j_expected_path = Some(format_display_windows_path(
+        &expected_props_dir.join("stcliblog4j.properties"),
+    ));
+    let database_properties_expected_path = Some(format_display_windows_path(
+        &expected_props_dir.join("database.properties"),
+    ));
+    let propertie_location_expected_path = Some(format_display_windows_path(
+        &base_proj.join("propertie.location"),
+    ));
+    let set_batch_path_expected_path = Some(format_display_windows_path(
+        &base_proj.join("batch").join("SetBatchPath.bat"),
+    ));
+    let bat_folder_expected_path = Some(format_display_windows_path(
+        &base_proj.join("batch").join("batfiles"),
+    ));
     let expected_props_key = normalize_path_key(&expected_props_dir);
     let prop_loc_val = prop_loc_pb
         .as_deref()
@@ -3471,16 +3724,21 @@ pub fn inspect_dev_project(project_path: &str) -> DevProjectInspection {
     DevProjectInspection {
         project_path: proj_display,
         log4j_file: log4j_pb.as_deref().map(format_display_windows_path),
+        log4j_expected_path,
         log4j_needs_fix,
         log4j_entries,
         database_properties_file: db_pb.as_deref().map(format_display_windows_path),
+        database_properties_expected_path,
         propertie_location_file: prop_loc_pb.as_deref().map(format_display_windows_path),
+        propertie_location_expected_path,
         propertie_location_value: prop_loc_val,
         propertie_location_needs_fix: prop_loc_needs_fix,
         set_batch_path_file: set_batch_pb.as_deref().map(format_display_windows_path),
+        set_batch_path_expected_path,
         classes_dir: classes_pb.as_deref().map(format_display_windows_path),
         lib_dir: lib_pb.as_deref().map(format_display_windows_path),
         bat_folder,
+        bat_folder_expected_path,
         bat_files,
         batch_log_name,
         app_log_name,

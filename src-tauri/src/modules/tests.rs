@@ -2305,4 +2305,95 @@ mod tests {
             res.error_message
         );
     }
+
+    #[test]
+    fn test_resolve_preferred_text_editor_priority_sakura_npp_notepad() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("bh_ed_prio_{}", nanos));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        let sakura = temp_dir.join("sakura.exe");
+        let npp = temp_dir.join("notepad++.exe");
+        let notepad = temp_dir.join("notepad.exe");
+        std::fs::write(&sakura, b"dummy").unwrap();
+        std::fs::write(&npp, b"dummy").unwrap();
+        std::fs::write(&notepad, b"dummy").unwrap();
+
+        // 1. All 3 present -> Sakura wins
+        let chosen1 = resolve_preferred_text_editor_from_candidates(
+            std::slice::from_ref(&sakura),
+            std::slice::from_ref(&npp),
+            std::slice::from_ref(&notepad),
+        );
+        assert_eq!(chosen1, sakura.to_string_lossy());
+
+        // 2. Sakura missing, Notepad++ present -> Notepad++ wins
+        std::fs::remove_file(&sakura).unwrap();
+        let chosen2 = resolve_preferred_text_editor_from_candidates(
+            std::slice::from_ref(&sakura),
+            std::slice::from_ref(&npp),
+            std::slice::from_ref(&notepad),
+        );
+        assert_eq!(chosen2, npp.to_string_lossy());
+
+        // 3. Only OS Notepad present -> Notepad wins
+        std::fs::remove_file(&npp).unwrap();
+        let chosen3 = resolve_preferred_text_editor_from_candidates(
+            std::slice::from_ref(&sakura),
+            std::slice::from_ref(&npp),
+            std::slice::from_ref(&notepad),
+        );
+        assert_eq!(chosen3, notepad.to_string_lossy());
+
+        // 4. None present -> falls back to "notepad.exe"
+        std::fs::remove_file(&notepad).unwrap();
+        let chosen4 = resolve_preferred_text_editor_from_candidates(&[sakura], &[npp], &[notepad]);
+        assert_eq!(chosen4, "notepad.exe");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_extract_exe_from_shell_command_and_binary_ext_routing() {
+        assert_eq!(
+            extract_exe_from_shell_command("\"C:\\Program Files (x86)\\sakura\\sakura.exe\" \"%1\"").as_deref(),
+            Some("C:\\Program Files (x86)\\sakura\\sakura.exe")
+        );
+        assert_eq!(
+            extract_exe_from_shell_command("C:\\Notepad++\\notepad++.exe %1").as_deref(),
+            Some("C:\\Notepad++\\notepad++.exe")
+        );
+        assert!(is_binary_os_default_extension(std::path::Path::new("shot.png")));
+        assert!(!is_binary_os_default_extension(std::path::Path::new("stcliblog4j.properties")));
+        assert!(!is_binary_os_default_extension(std::path::Path::new("batch.log")));
+        assert!(!is_binary_os_default_extension(std::path::Path::new("propertie.location")));
+    }
+
+    #[test]
+    fn test_inspect_dev_project_returns_expected_paths_when_missing() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_proj = std::env::temp_dir().join(format!("bh_dev_exp_{}", nanos));
+        std::fs::create_dir_all(&temp_proj).unwrap();
+
+        let insp = inspect_dev_project(&temp_proj.to_string_lossy());
+        assert!(insp.log4j_file.is_none());
+        assert!(insp.database_properties_file.is_none());
+        assert!(insp.propertie_location_file.is_none());
+        assert!(insp.set_batch_path_file.is_none());
+        assert!(insp.bat_folder.is_none());
+
+        assert!(insp.log4j_expected_path.as_deref().unwrap_or("").ends_with("\\batch\\properties\\stcliblog4j.properties"));
+        assert!(insp.database_properties_expected_path.as_deref().unwrap_or("").ends_with("\\batch\\properties\\database.properties"));
+        assert!(insp.propertie_location_expected_path.as_deref().unwrap_or("").ends_with("\\propertie.location"));
+        assert!(insp.set_batch_path_expected_path.as_deref().unwrap_or("").ends_with("\\batch\\SetBatchPath.bat"));
+        assert!(insp.bat_folder_expected_path.as_deref().unwrap_or("").ends_with("\\batch\\batfiles"));
+
+        let _ = std::fs::remove_dir_all(&temp_proj);
+    }
 }
