@@ -1920,4 +1920,389 @@ mod tests {
             assert!(v_ord.estimated_cmd_line_len < WINDOWS_CMD_LINE_LIMIT);
         }
     }
+
+    #[test]
+    fn test_dev_mode_settings_persistence() {
+        let original = load_settings();
+        let fake_proj = r"C:\NonExistentDemo\DevModePersistTest";
+        let key = normalize_project_key(fake_proj);
+
+        assert_eq!(get_project_run_mode(fake_proj), "prod");
+        assert_eq!(set_project_run_mode(fake_proj, "dev").unwrap(), "dev");
+        assert_eq!(get_project_run_mode(fake_proj), "dev");
+
+        assert_eq!(set_project_run_mode(fake_proj, "prod").unwrap(), "prod");
+        assert_eq!(get_project_run_mode(fake_proj), "prod");
+        assert!(set_project_run_mode(fake_proj, "invalid_mode").is_err());
+
+        let mut cleaned = original;
+        cleaned.project_modes.remove(&key);
+        let _ = save_settings(&cleaned);
+    }
+
+    #[test]
+    fn test_dev_mode_inspect_and_auto_config_fixes_log4j_and_propertie_location() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_proj = std::env::temp_dir().join(format!("bh_dev_cfg_{}", nanos));
+        let props_dir = temp_proj.join("batch").join("properties");
+        let bat_dir = temp_proj.join("batch").join("batfiles");
+        std::fs::create_dir_all(&props_dir).unwrap();
+        std::fs::create_dir_all(&bat_dir).unwrap();
+
+        let log4j_path = props_dir.join("stcliblog4j.properties");
+        let db_path = props_dir.join("database.properties");
+        let root_prop_loc = temp_proj.join("propertie.location");
+        let template_prop_loc = temp_proj.join("batch").join("propertie.location");
+        let set_batch_path = temp_proj.join("batch").join("SetBatchPath.bat");
+        let bat_file = bat_dir.join("SYJB010010_Test.bat");
+
+        std::fs::write(
+            &log4j_path,
+            concat!(
+                "log4j.appender.stclibSys = org.apache.log4j.RollingFileAppender\r\n",
+                "log4j.appender.stclibSys.File = C:\\eclipse\\pleiades_2025\\workspace\\mdw_corepkgshiire-batch/log/stclibSys.log\r\n",
+                "log4j.appender.stclibApp.File = C:\\eclipse\\pleiades_2025\\workspace\\mdw_corepkgshiire-batch\\log\\stclibApp.log\r\n",
+                "log4j.appender.stclibBatch.File = C:/eclipse/workspace/old/log/batch.log\r\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &db_path,
+            concat!(
+                "database_name,rbsite_ora\r\n",
+                "driver,com.microsoft.sqlserver.jdbc.SQLServerDriver\r\n",
+                "url,jdbc:sqlserver://10.60.144.176\\MDACT03;database=MARUDEVDB;selectMethod=direct\r\n",
+                "user,DEVUSER\r\n",
+                "pswd,DEVPWD\r\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            &root_prop_loc,
+            "C:\\eclipse\\pleiades_2025\\workspace\\mdw_corepkgshiire-batch\\batch\\properties\r\n",
+        )
+        .unwrap();
+        std::fs::write(&template_prop_loc, "@filter.resources.propertiesLocation@\r\n").unwrap();
+        std::fs::write(&set_batch_path, "@echo off\r\nset JAVA_HOME=@filter.shellscript.javaHome.value@\r\n").unwrap();
+        std::fs::write(&bat_file, "@echo off\r\necho DEMO\r\n").unwrap();
+
+        let proj_str = temp_proj.to_string_lossy().to_string();
+        let before = inspect_dev_project(&proj_str);
+        assert!(before.log4j_needs_fix, "legacy backslash log4j paths must need fix");
+        assert!(before.propertie_location_needs_fix, "legacy root propertie.location must need fix");
+        assert_eq!(before.bat_files.len(), 1);
+        assert_eq!(before.batch_log_name.as_deref(), Some("batch.log"));
+        assert_eq!(before.app_log_name.as_deref(), Some("stclibApp.log"));
+
+        let db_info = crate::modules::db_manager::inspect_database_config_with_mode(
+            &proj_str,
+            "",
+            Some("dev"),
+        );
+        assert!(db_info.found);
+        assert_eq!(db_info.database.as_deref(), Some("MARUDEVDB"));
+        assert_eq!(db_info.effective_server.as_deref(), Some(r"10.60.144.176\MDACT03"));
+        assert_eq!(db_info.user.as_deref(), Some("DEVUSER"));
+
+        let ac = run_dev_auto_config(&proj_str, None).unwrap();
+        assert!(ac.success);
+        assert!(ac.properties_updated);
+
+        let proj_slash = before.project_path.replace('\\', "/");
+        let fixed_log4j = std::fs::read_to_string(&log4j_path).unwrap();
+        assert!(
+            fixed_log4j.contains(&format!(
+                "log4j.appender.stclibSys.File = {}/log/stclibSys.log",
+                proj_slash
+            )),
+            "expected forward-slash sys log path, got:\n{}",
+            fixed_log4j
+        );
+        assert!(
+            fixed_log4j.contains(&format!(
+                "log4j.appender.stclibApp.File = {}/log/stclibApp.log",
+                proj_slash
+            )),
+            "expected forward-slash app log path, got:\n{}",
+            fixed_log4j
+        );
+
+        let expected_props_dir = std::path::Path::new(&before.project_path)
+            .join("batch")
+            .join("properties");
+        let fixed_root_loc = std::fs::read_to_string(&root_prop_loc).unwrap();
+        assert_eq!(
+            fixed_root_loc.trim().to_lowercase(),
+            expected_props_dir.to_string_lossy().trim().to_lowercase()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&template_prop_loc).unwrap().trim(),
+            "@filter.resources.propertiesLocation@",
+            "batch/propertie.location Ant filter template must remain untouched"
+        );
+
+        let after = inspect_dev_project(&proj_str);
+        assert!(!after.log4j_needs_fix);
+        assert!(!after.propertie_location_needs_fix);
+
+        let log_dir = temp_proj.join("log");
+        let sample_log = log_dir.join("batch.log");
+        std::fs::write(&sample_log, "DEV_LOG_LINE\r\n").unwrap();
+        let clr = clear_dev_log_files(
+            Some(&proj_str),
+            after.log_folder_path.as_deref(),
+            after.batch_log_name.as_deref(),
+            after.app_log_name.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(clr.cleared_files.len(), 1);
+        assert_eq!(std::fs::metadata(&sample_log).unwrap().len(), 0);
+
+        let _ = std::fs::remove_dir_all(&temp_proj);
+    }
+
+    #[test]
+    fn test_dev_mode_bat_execution_preserves_original_bat_and_runs_setpath() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_proj = std::env::temp_dir().join(format!("bh_dev_run_{}", nanos));
+        let batch_dir = temp_proj.join("batch");
+        let batfiles_dir = batch_dir.join("batfiles");
+        let classes_dir = batch_dir.join("classes");
+        let lib_dir = batch_dir.join("lib");
+        std::fs::create_dir_all(&batfiles_dir).unwrap();
+        std::fs::create_dir_all(&classes_dir).unwrap();
+        std::fs::create_dir_all(&lib_dir).unwrap();
+
+        std::fs::write(
+            temp_proj.join(".classpath"),
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<classpath>\r\n\t<classpathentry kind=\"output\" path=\"batch/classes\"/>\r\n</classpath>\r\n",
+        )
+        .unwrap();
+        let set_batch_path = batch_dir.join("SetBatchPath.bat");
+        let orig_setbatch = concat!(
+            "@echo off\r\n",
+            "set JAVA_HOME=@filter.shellscript.javaHome.value@\r\n",
+            "set BATCH_HOME=@filter.shellscript.baseDirectory.value@\r\n",
+            "set JRECLASSPATH=\"%BATCH_HOME%\\@artifactId@.jar;%JAVA_HOME%\\lib\\jrt-fs.jar\"\r\n",
+            "set EXECJAVA=\"%JAVA_HOME%\\bin\\java\" -Xms64m -Xmx128m -classpath %JRECLASSPATH% -Dfile.encoding=MS932\r\n",
+            "cd /d %BATCH_HOME%\r\n",
+        );
+        std::fs::write(&set_batch_path, orig_setbatch).unwrap();
+
+        let java_home_opt = resolve_active_java_home(None);
+        let mut java_compiled = false;
+        if let Some(ref jh) = java_home_opt {
+            let javac = std::path::Path::new(jh).join("bin").join("javac.exe");
+            if javac.is_file() {
+                let src = temp_proj.join("DevEchoMain.java");
+                std::fs::write(
+                    &src,
+                    "public class DevEchoMain { public static void main(String[] a) { System.out.println(\"DEV_MAIN_OK\"); } }\r\n",
+                )
+                .unwrap();
+                let status = std::process::Command::new(&javac)
+                    .args(["-d", &classes_dir.to_string_lossy(), &src.to_string_lossy()])
+                    .status();
+                java_compiled = status.map(|s| s.success()).unwrap_or(false);
+            }
+        }
+
+        let job_bat = batfiles_dir.join("KYTB260_Test.bat");
+        let orig_job = if java_compiled {
+            concat!(
+                "@echo off\r\n",
+                "SET BATCHF_HOME=@filter.shellscript.baseDirectory.value@\r\n",
+                "CALL %BATCHF_HOME%\\batch\\SetBatchPath.bat\r\n",
+                "echo RESOLVED_BATCH_HOME=%BATCH_HOME%\r\n",
+                "%EXECJAVA% DevEchoMain\r\n",
+                "IF %ERRORLEVEL% NEQ 0 exit 1\r\n",
+                "CD %BATCH_HOME%\r\n",
+                "exit 0\r\n",
+            )
+        } else {
+            concat!(
+                "@echo off\r\n",
+                "SET BATCHF_HOME=@filter.shellscript.baseDirectory.value@\r\n",
+                "CALL %BATCHF_HOME%\\batch\\SetBatchPath.bat\r\n",
+                "echo RESOLVED_BATCH_HOME=%BATCH_HOME%\r\n",
+                "exit 0\r\n",
+            )
+        };
+        std::fs::write(&job_bat, orig_job).unwrap();
+
+        let proj_str = temp_proj.to_string_lossy().to_string();
+        let prep = prepare_dev_bat_wrapper(&job_bat, &proj_str, java_home_opt.as_deref()).unwrap();
+        assert!(prep.wrapper_bat.is_file());
+        assert!(prep.setpath_bat.is_file());
+        for f in &prep.temp_files {
+            let _ = std::fs::remove_file(f);
+        }
+
+        let setting = crate::modules::app_config::UserSetting {
+            ps_window_width: 1000,
+            ps_window_height: 650,
+            auto_capture_clipboard: false,
+            auto_save_image: false,
+            screenshot_save_dir: None,
+        };
+        let res = execute_bat_group_step_with_setting_on_monitor_and_mode_cancellable(
+            &job_bat.to_string_lossy(),
+            Some(&proj_str),
+            &setting,
+            None,
+            None,
+            Some("dev"),
+            java_home_opt.as_deref(),
+        );
+        assert!(res.success, "Dev step failed: {:?}\nstdout={}\nstderr={}", res.error_message, res.stdout, res.stderr);
+        assert!(res.stdout.contains("RESOLVED_BATCH_HOME="), "stdout missing resolved BATCH_HOME: {}", res.stdout);
+        if java_compiled {
+            assert!(res.stdout.contains("DEV_MAIN_OK"), "stdout missing Java execution output: {}", res.stdout);
+        }
+
+        // Verify original project files on disk are completely untouched
+        assert_eq!(std::fs::read_to_string(&job_bat).unwrap(), orig_job);
+        assert_eq!(std::fs::read_to_string(&set_batch_path).unwrap(), orig_setbatch);
+
+        let _ = std::fs::remove_dir_all(&temp_proj);
+    }
+
+    #[test]
+    fn test_dev_mode_inspect_real_workspace_projects_read_only() {
+        let onedrive_dir = "OneDrive - \u{682a}\u{5f0f}\u{4f1a}\u{793e}\u{30f4}\u{30a3}\u{30f3}\u{30af}\u{30b9}";
+        let base = std::path::PathBuf::from(r"C:\Users\09204113161")
+            .join(onedrive_dir)
+            .join("Desktop")
+            .join("code")
+            .join("yoshizuya")
+            .join("yoshizuya-corepkg")
+            .join("yoshizuya-corepkg");
+        let order = base.join("mdw_corepkgordercommon-batch");
+        if order.is_dir() {
+            let insp = inspect_dev_project(&order.to_string_lossy());
+            assert!(insp.log4j_file.is_some());
+            assert!(insp.database_properties_file.is_some());
+            assert!(insp.propertie_location_file.is_some());
+            assert!(insp.set_batch_path_file.is_some());
+            assert!(!insp.bat_files.is_empty());
+            let db = crate::modules::db_manager::inspect_database_config_dev(&order.to_string_lossy());
+            assert!(db.found);
+            assert_eq!(db.database.as_deref(), Some("MD3AUTOORDERCOMMON"));
+        }
+        let syohin = base.join("mdw_corepkgsyohinjiseki-batch");
+        if syohin.is_dir() {
+            let db2 = crate::modules::db_manager::inspect_database_config_dev(&syohin.to_string_lossy());
+            assert!(db2.found);
+            assert_eq!(db2.database.as_deref(), Some("MARUSYOHINJISEKI"));
+        }
+    }
+
+    #[test]
+    fn test_evaluate_bat_execution_outcome_marks_premature_exit_failed() {
+        let (ok, err) = evaluate_bat_execution_outcome(false, Some(0), "", "");
+        assert!(!ok, "Premature window close with exit code 0 must be treated as FAILED");
+        assert!(
+            err.as_deref()
+                .unwrap_or_default()
+                .contains("closed before completion"),
+            "Unexpected error message: {:?}",
+            err
+        );
+
+        let (ok2, err2) = evaluate_bat_execution_outcome(false, None, "Processing...", "");
+        assert!(!ok2);
+        assert!(err2.is_some());
+    }
+
+    #[test]
+    fn test_evaluate_bat_execution_outcome_detects_abnormal_output_with_zero_exit() {
+        // Fatal CMD / JVM / app error lines must mark FAILED even when exit_code is 0
+        let cmd_err = evaluate_bat_execution_outcome(true, Some(0), "The input line is too long.\nDone", "");
+        assert!(!cmd_err.0);
+        assert!(cmd_err.1.as_deref().unwrap_or_default().contains("input line is too long"));
+
+        let jp_cmd_err = evaluate_bat_execution_outcome(
+            true,
+            Some(0),
+            "\u{5165}\u{529b}\u{884c}\u{304c}\u{9577}\u{3059}\u{304e}\u{307e}\u{3059}\u{3002}\n",
+            "",
+        );
+        assert!(!jp_cmd_err.0);
+
+        let jvm_err = evaluate_bat_execution_outcome(
+            true,
+            Some(0),
+            "Error: Could not find or load main class jp.co.SampleMain\nCD completed\n",
+            "",
+        );
+        assert!(!jvm_err.0);
+
+        let thread_err = evaluate_bat_execution_outcome(
+            true,
+            Some(0),
+            "Exception in thread \"main\" java.lang.NoClassDefFoundError: foo/Bar\n",
+            "",
+        );
+        assert!(!thread_err.0);
+
+        let sql_err = evaluate_bat_execution_outcome(
+            true,
+            Some(0),
+            "2026-11-27 [FATAL] Batch aborted: java.sql.SQLException: Login failed\n",
+            "",
+        );
+        assert!(!sql_err.0);
+
+        // Normal runs, prompt echoes, warnings, and zero-error summaries must remain OK
+        let normal = evaluate_bat_execution_outcome(
+            true,
+            Some(0),
+            concat!(
+                "C:\\proj\\batch\\batfiles>if errorlevel 1 echo ERROR\n",
+                "PS C:\\proj> .\\run.bat\n",
+                "WARNING: A restricted method in java.lang.System has been called\n",
+                "log4j:WARN No appenders could be found for logger\n",
+                "2026-11-27 INFO Completed with 0 error(s) and no error detected\n",
+                "SUCCESS\n"
+            ),
+            "",
+        );
+        assert!(normal.0, "Benign output falsely flagged as failed: {:?}", normal.1);
+        assert!(normal.1.is_none());
+    }
+
+    #[test]
+    fn test_hidden_bat_cmd_marks_abnormal_error_failed_even_on_exit_zero() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("bh_abn_bat_{}", nanos));
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        let bat_file = temp_dir.join("AbnormalZeroExit.bat");
+        std::fs::write(
+            &bat_file,
+            "@echo off\r\necho Error: Could not find or load main class com.example.Missing\r\nexit /b 0\r\n",
+        )
+        .unwrap();
+
+        let res = execute_bat_group_step(&bat_file.to_string_lossy(), None, None);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+
+        assert!(!res.success, "Abnormal output must fail even with exit code 0");
+        assert!(
+            res.error_message
+                .as_deref()
+                .unwrap_or_default()
+                .contains("Abnormal output detected"),
+            "Unexpected error_message: {:?}",
+            res.error_message
+        );
+    }
 }

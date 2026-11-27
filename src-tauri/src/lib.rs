@@ -4,7 +4,8 @@ use modules::ant_manager::{self, AntScanResult, AntTestResult, ExtractAntResult}
 use modules::app_config::{self, UserSetting};
 use modules::builder::{
     self, AutoConfigResult, BatFileInfo, BatGroupStepResult, BatLaunchResult, BuildResult,
-    ClearLogsResult, PostBuildInspection, SetTargetPathResult, TargetPathValidation,
+    ClearLogsResult, DevProjectInspection, PostBuildInspection, SetTargetPathResult,
+    TargetPathValidation,
 };
 use modules::db_manager::{self, DatabaseConfigInfo, DatabaseTestResult};
 use modules::encoding;
@@ -286,6 +287,35 @@ async fn set_project_target_path(
 }
 
 #[tauri::command]
+async fn get_project_run_mode(project_path: String) -> Result<String, String> {
+    Ok(settings::get_project_run_mode(&project_path))
+}
+
+#[tauri::command]
+async fn set_project_run_mode(project_path: String, mode: String) -> Result<String, String> {
+    settings::set_project_run_mode(&project_path, &mode)
+}
+
+#[tauri::command]
+async fn inspect_dev_project(project_path: String) -> Result<DevProjectInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || builder::inspect_dev_project(&project_path))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))
+}
+
+#[tauri::command]
+async fn run_dev_auto_config(
+    project_path: String,
+    java_home: Option<String>,
+) -> Result<AutoConfigResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        builder::run_dev_auto_config(&project_path, java_home.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
 async fn run_auto_config(
     project_path: String,
     target: String,
@@ -362,14 +392,18 @@ async fn execute_bat_group_step(
     path: String,
     project_path: Option<String>,
     run_id: Option<String>,
+    mode: Option<String>,
+    java_home: Option<String>,
 ) -> Result<BatGroupStepResult, String> {
     let anchor = resolve_main_window_anchor(&app);
     tauri::async_runtime::spawn_blocking(move || {
-        builder::execute_bat_group_step_cancellable(
+        builder::execute_bat_group_step_with_mode_cancellable(
             &path,
             project_path.as_deref(),
             anchor,
             run_id.as_deref(),
+            mode.as_deref(),
+            java_home.as_deref(),
         )
     })
     .await
@@ -428,18 +462,23 @@ async fn open_file_log(
     target: Option<String>,
     file_name: Option<String>,
     custom_target_path: Option<String>,
+    mode: Option<String>,
 ) -> Result<String, String> {
     let fname = file_name
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "No log file is configured in log4j properties for this project.".to_string())?;
-    builder::open_target_log_file_with_target(
-        project_path.as_deref(),
-        target.as_deref(),
-        log_folder_path.as_deref(),
-        &fname,
-        custom_target_path.as_deref(),
-    )
+    if mode.as_deref().map(|m| m.trim().eq_ignore_ascii_case("dev")).unwrap_or(false) {
+        builder::open_dev_log_file(project_path.as_deref(), log_folder_path.as_deref(), &fname)
+    } else {
+        builder::open_target_log_file_with_target(
+            project_path.as_deref(),
+            target.as_deref(),
+            log_folder_path.as_deref(),
+            &fname,
+            custom_target_path.as_deref(),
+        )
+    }
 }
 
 #[tauri::command]
@@ -450,15 +489,25 @@ async fn clear_target_logs(
     batch_log_name: Option<String>,
     app_log_name: Option<String>,
     custom_target_path: Option<String>,
+    mode: Option<String>,
 ) -> Result<ClearLogsResult, String> {
-    builder::clear_target_log_files_with_target(
-        project_path.as_deref(),
-        target.as_deref(),
-        log_folder_path.as_deref(),
-        batch_log_name.as_deref(),
-        app_log_name.as_deref(),
-        custom_target_path.as_deref(),
-    )
+    if mode.as_deref().map(|m| m.trim().eq_ignore_ascii_case("dev")).unwrap_or(false) {
+        builder::clear_dev_log_files(
+            project_path.as_deref(),
+            log_folder_path.as_deref(),
+            batch_log_name.as_deref(),
+            app_log_name.as_deref(),
+        )
+    } else {
+        builder::clear_target_log_files_with_target(
+            project_path.as_deref(),
+            target.as_deref(),
+            log_folder_path.as_deref(),
+            batch_log_name.as_deref(),
+            app_log_name.as_deref(),
+            custom_target_path.as_deref(),
+        )
+    }
 }
 
 #[tauri::command]
@@ -467,9 +516,19 @@ async fn execute_bat_file(
     tab_id: Option<String>,
     path: String,
     project_path: Option<String>,
+    mode: Option<String>,
+    java_home: Option<String>,
 ) -> Result<BatLaunchResult, String> {
     let anchor = resolve_main_window_anchor(&app);
-    builder::execute_bat_in_powershell(Some(app), tab_id.as_deref(), &path, project_path.as_deref(), anchor)
+    builder::execute_bat_in_powershell_with_mode(
+        Some(app),
+        tab_id.as_deref(),
+        &path,
+        project_path.as_deref(),
+        anchor,
+        mode.as_deref(),
+        java_home.as_deref(),
+    )
 }
 
 #[tauri::command]
@@ -668,18 +727,28 @@ async fn cancel_cmd_size_picker(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn inspect_database_config(
     project_path: String,
-    target: String,
+    target: Option<String>,
+    mode: Option<String>,
 ) -> Result<DatabaseConfigInfo, String> {
-    Ok(db_manager::inspect_database_config(&project_path, &target))
+    Ok(db_manager::inspect_database_config_with_mode(
+        &project_path,
+        target.as_deref().unwrap_or(""),
+        mode.as_deref(),
+    ))
 }
 
 #[tauri::command]
 async fn test_database_connection(
     project_path: String,
-    target: String,
+    target: Option<String>,
+    mode: Option<String>,
 ) -> Result<DatabaseTestResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        db_manager::test_database_connection(&project_path, &target)
+        db_manager::test_database_connection_with_mode(
+            &project_path,
+            target.as_deref().unwrap_or(""),
+            mode.as_deref(),
+        )
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))
@@ -732,6 +801,10 @@ pub fn run() {
             validate_target_build_path,
             get_project_target_path,
             set_project_target_path,
+            get_project_run_mode,
+            set_project_run_mode,
+            inspect_dev_project,
+            run_dev_auto_config,
             run_auto_config,
             read_text_file,
             open_file_default,

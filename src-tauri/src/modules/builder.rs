@@ -77,6 +77,37 @@ pub struct PostBuildInspection {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DevLogAppenderEntry {
+    pub appender: String,
+    pub key: String,
+    pub file_path: String,
+    pub file_name: String,
+    pub needs_fix: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DevProjectInspection {
+    pub project_path: String,
+    pub log4j_file: Option<String>,
+    pub log4j_needs_fix: bool,
+    pub log4j_entries: Vec<DevLogAppenderEntry>,
+    pub database_properties_file: Option<String>,
+    pub propertie_location_file: Option<String>,
+    pub propertie_location_value: Option<String>,
+    pub propertie_location_needs_fix: bool,
+    pub set_batch_path_file: Option<String>,
+    pub classes_dir: Option<String>,
+    pub lib_dir: Option<String>,
+    pub bat_folder: Option<String>,
+    pub bat_files: Vec<BatFileInfo>,
+    pub batch_log_name: Option<String>,
+    pub app_log_name: Option<String>,
+    pub log_file_path: Option<String>,
+    pub app_log_file_path: Option<String>,
+    pub log_folder_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AntTargetProperties {
     pub target_prop_name: String,
     pub build_classes_prop_name: String,
@@ -162,6 +193,7 @@ pub struct BatExecutionFinishedEvent {
     pub bat_name: String,
     pub success: bool,
     pub exit_code: Option<i32>,
+    pub error_message: Option<String>,
     pub screenshot_saved: bool,
     pub screenshot_path: Option<String>,
     pub screenshot_error: Option<String>,
@@ -2516,48 +2548,54 @@ pub fn discover_configured_log_files_with_target(
             continue;
         }
 
-        let batch_log = entries
-            .iter()
-            .find(|(app, _)| {
-                let al = app.to_lowercase();
-                al.contains("batch") && !al.contains("user")
-            })
-            .or_else(|| {
-                entries.iter().find(|(_, fname)| {
-                    let fl = fname.to_lowercase();
-                    fl.contains("batch") && !fl.contains("user")
-                })
-            })
-            .or_else(|| {
-                entries.iter().find(|(app, fname)| {
-                    !app.to_lowercase().contains("app") && !fname.to_lowercase().contains("app")
-                })
-            })
-            .map(|(_, fname)| fname.clone());
-
-        let app_log = entries
-            .iter()
-            .find(|(app, fname)| {
-                let al = app.to_lowercase();
-                al.contains("app") && !al.contains("batch") && Some(fname) != batch_log.as_ref()
-            })
-            .or_else(|| {
-                entries.iter().find(|(_, fname)| {
-                    let fl = fname.to_lowercase();
-                    fl.contains("app") && !fl.contains("batch") && Some(fname) != batch_log.as_ref()
-                })
-            })
-            .or_else(|| {
-                entries
-                    .iter()
-                    .find(|(_, fname)| Some(fname) != batch_log.as_ref())
-            })
-            .map(|(_, fname)| fname.clone());
-
+        let (batch_log, app_log) = select_primary_batch_and_app_logs(&entries);
         return (batch_log, app_log);
     }
 
     (None, None)
+}
+
+fn select_primary_batch_and_app_logs(entries: &[(String, String)]) -> (Option<String>, Option<String>) {
+    let batch_log = entries
+        .iter()
+        .find(|(app, _)| {
+            let al = app.to_lowercase();
+            al.contains("batch") && !al.contains("user")
+        })
+        .or_else(|| {
+            entries.iter().find(|(_, fname)| {
+                let fl = fname.to_lowercase();
+                fl.contains("batch") && !fl.contains("user")
+            })
+        })
+        .or_else(|| {
+            entries.iter().find(|(app, fname)| {
+                !app.to_lowercase().contains("app") && !fname.to_lowercase().contains("app")
+            })
+        })
+        .map(|(_, fname)| fname.clone())
+        .or_else(|| entries.first().map(|(_, fname)| fname.clone()));
+
+    let app_log = entries
+        .iter()
+        .find(|(app, fname)| {
+            let al = app.to_lowercase();
+            al.contains("app") && !al.contains("batch") && Some(fname) != batch_log.as_ref()
+        })
+        .or_else(|| {
+            entries.iter().find(|(_, fname)| {
+                let fl = fname.to_lowercase();
+                fl.contains("app") && !fl.contains("batch") && Some(fname) != batch_log.as_ref()
+            })
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|(_, fname)| Some(fname) != batch_log.as_ref())
+        })
+        .map(|(_, fname)| fname.clone());
+
+    (batch_log, app_log)
 }
 
 /// Resolve the OS default application registered for `.txt` files (never executes `.bat`!).
@@ -2953,6 +2991,14 @@ pub fn clear_target_log_files_with_target(
         }
     }
 
+    truncate_log_files_in_dirs(deduped_dirs, batch_log_name, app_log_name)
+}
+
+fn truncate_log_files_in_dirs(
+    deduped_dirs: Vec<PathBuf>,
+    batch_log_name: Option<&str>,
+    app_log_name: Option<&str>,
+) -> Result<ClearLogsResult, String> {
     let mut log_dirs_checked: Vec<String> = Vec::new();
     let mut candidate_files: Vec<PathBuf> = Vec::new();
     let mut seen_files = std::collections::HashSet::new();
@@ -3020,6 +3066,1108 @@ pub fn clear_target_log_files_with_target(
         cleared_files,
         failed_files,
         log_dirs_checked,
+    })
+}
+
+fn should_skip_dev_walk_dir(dir_name: &str) -> bool {
+    matches!(
+        dir_name.to_lowercase().as_str(),
+        "target" | ".git" | "node_modules" | "bin" | "classes"
+    )
+}
+
+fn normalize_dev_project_root(project_path: &str) -> PathBuf {
+    let clean = project_path.trim().trim_matches('"').replace('/', "\\");
+    let raw = PathBuf::from(&clean);
+    to_display_long_path(&raw)
+}
+
+fn dev_project_slash_root(base_proj: &Path) -> String {
+    format_display_windows_path(base_proj)
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Find `stcliblog4j.properties` for Dev mode (excludes `target/` and `.filter` templates).
+pub fn find_dev_log4j_file(project_path: &str) -> Option<PathBuf> {
+    let base_proj = normalize_dev_project_root(project_path);
+    if !base_proj.is_dir() {
+        return None;
+    }
+
+    let direct_candidates = [
+        base_proj
+            .join("batch")
+            .join("properties")
+            .join("stcliblog4j.properties"),
+        base_proj.join("properties").join("stcliblog4j.properties"),
+        base_proj.join("stcliblog4j.properties"),
+    ];
+    for c in direct_candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+
+    let mut walker = walkdir::WalkDir::new(&base_proj).max_depth(5).into_iter();
+    while let Some(entry_res) = walker.next() {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        if entry.depth() > 0 && entry.file_type().is_dir() {
+            let name = entry.file_name().to_string_lossy();
+            if should_skip_dev_walk_dir(&name) {
+                walker.skip_current_dir();
+                continue;
+            }
+        }
+        if entry.file_type().is_file()
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("stcliblog4j.properties")
+        {
+            return Some(entry.path().to_path_buf());
+        }
+    }
+
+    None
+}
+
+fn file_contains_ant_filter_token(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let (text, _) = detect_and_decode_text(&bytes);
+    text.lines().any(|line| {
+        let t = line.trim();
+        !t.is_empty() && !t.starts_with('#') && t.contains('@')
+    })
+}
+
+/// Find `propertie.location` for Dev mode (prefers root `propertie.location` and skips `@...@` templates).
+pub fn find_dev_propertie_location_file(project_path: &str) -> Option<PathBuf> {
+    let base_proj = normalize_dev_project_root(project_path);
+    if !base_proj.is_dir() {
+        return None;
+    }
+
+    let root_candidate = base_proj.join("propertie.location");
+    if root_candidate.is_file() {
+        return Some(root_candidate);
+    }
+
+    let mut walker = walkdir::WalkDir::new(&base_proj).max_depth(4).into_iter();
+    while let Some(entry_res) = walker.next() {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        if entry.depth() > 0 && entry.file_type().is_dir() {
+            let name = entry.file_name().to_string_lossy();
+            if should_skip_dev_walk_dir(&name) {
+                walker.skip_current_dir();
+                continue;
+            }
+        }
+        if entry.file_type().is_file()
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("propertie.location")
+        {
+            let candidate = entry.path().to_path_buf();
+            if !file_contains_ant_filter_token(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+/// Find `SetBatchPath.bat` for Dev mode (excludes `target/`, `oraclebatch/`, and `.filter` templates).
+pub fn find_dev_set_batch_path_file(project_path: &str) -> Option<PathBuf> {
+    let base_proj = normalize_dev_project_root(project_path);
+    if !base_proj.is_dir() {
+        return None;
+    }
+
+    let direct_candidates = [
+        base_proj.join("batch").join("SetBatchPath.bat"),
+        base_proj
+            .join("batch")
+            .join("batfiles")
+            .join("SetBatchPath.bat"),
+        base_proj.join("SetBatchPath.bat"),
+    ];
+    for c in direct_candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+
+    let mut walker = walkdir::WalkDir::new(&base_proj).max_depth(5).into_iter();
+    while let Some(entry_res) = walker.next() {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        if entry.depth() > 0 && entry.file_type().is_dir() {
+            let name = entry.file_name().to_string_lossy();
+            if should_skip_dev_walk_dir(&name) || name.eq_ignore_ascii_case("oraclebatch") {
+                walker.skip_current_dir();
+                continue;
+            }
+        }
+        if entry.file_type().is_file()
+            && entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case("SetBatchPath.bat")
+        {
+            return Some(entry.path().to_path_buf());
+        }
+    }
+
+    None
+}
+
+fn resolve_dev_classes_dir(base_proj: &Path) -> Option<PathBuf> {
+    let classpath_file = base_proj.join(".classpath");
+    if classpath_file.is_file() {
+        if let Ok(bytes) = fs::read(&classpath_file) {
+            let (text, _) = detect_and_decode_text(&bytes);
+            for line in text.lines() {
+                if line.contains("kind=\"output\"") {
+                    if let Some(p_idx) = line.find("path=\"") {
+                        let rest = &line[p_idx + "path=\"".len()..];
+                        if let Some(end_q) = rest.find('"') {
+                            let rel = rest[..end_q].trim().replace('/', "\\");
+                            if !rel.is_empty() {
+                                let candidate = base_proj.join(rel);
+                                if candidate.is_dir() {
+                                    return Some(candidate);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for candidate in [
+        base_proj.join("batch").join("classes"),
+        base_proj.join("bin"),
+        base_proj.join("target").join("classes"),
+    ] {
+        if candidate.is_dir() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn extract_dev_log_tail(unescaped_val: &str) -> Option<String> {
+    let trimmed = unescaped_val.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let norm = trimmed.replace("\\\\", "/").replace('\\', "/");
+    let lower = norm.to_lowercase();
+    if let Some(pos) = lower.rfind("/log/") {
+        let tail = norm[pos + "/log/".len()..].trim_start_matches('/');
+        if !tail.is_empty() && !tail.contains('@') {
+            return Some(tail.to_string());
+        }
+    }
+    parse_log4j_appender_filename(trimmed)
+}
+
+fn parse_dev_log4j_entries(log4j_file: &Path, base_proj: &Path) -> Vec<DevLogAppenderEntry> {
+    let Ok(bytes) = fs::read(log4j_file) else {
+        return Vec::new();
+    };
+    let (content, _) = detect_and_decode_text(&bytes);
+    let proj_slash = dev_project_slash_root(base_proj);
+    let mut entries = Vec::new();
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('!') {
+            continue;
+        }
+        let Some(eq_idx) = trimmed.find('=') else {
+            continue;
+        };
+        let key = trimmed[..eq_idx].trim();
+        let raw_val = trimmed[eq_idx + 1..].trim();
+        let key_lower = key.to_lowercase();
+
+        if let Some(rest) = key_lower.strip_prefix("log4j.appender.") {
+            if let Some(dot_rel) = rest.find('.') {
+                if &rest[dot_rel + 1..] == "file" {
+                    let appender =
+                        key["log4j.appender.".len().."log4j.appender.".len() + dot_rel].to_string();
+                    let decoded_val = unescape_properties_value(raw_val).replace("\\\\", "/");
+                    let tail = extract_dev_log_tail(&decoded_val).unwrap_or_default();
+                    let file_name = parse_log4j_appender_filename(&decoded_val)
+                        .unwrap_or_else(|| tail.clone());
+                    let needs_fix = if !tail.is_empty() && !raw_val.contains('@') {
+                        let expected_display = format!("{}/log/{}", proj_slash, tail);
+                        let expected_escaped = escape_properties_value(&expected_display);
+                        raw_val != expected_escaped
+                    } else {
+                        false
+                    };
+                    entries.push(DevLogAppenderEntry {
+                        appender,
+                        key: key.to_string(),
+                        file_path: decoded_val,
+                        file_name,
+                        needs_fix,
+                    });
+                }
+            }
+        }
+    }
+
+    entries
+}
+
+fn resolve_dev_expected_properties_dir(
+    base_proj: &Path,
+    log4j_file: Option<&Path>,
+    db_file: Option<&Path>,
+) -> PathBuf {
+    log4j_file
+        .and_then(|p| p.parent())
+        .or_else(|| db_file.and_then(|p| p.parent()))
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| base_proj.join("batch").join("properties"))
+}
+
+fn read_propertie_location_value(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let (content, _) = detect_and_decode_text(&bytes);
+    content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with('#') && !line.starts_with('!'))
+        .map(str::to_string)
+}
+
+/// Inspect a project in Dev Mode (direct source config/logs/batfiles without `target/` build).
+pub fn inspect_dev_project(project_path: &str) -> DevProjectInspection {
+    let base_proj = normalize_dev_project_root(project_path);
+    let proj_display = format_display_windows_path(&base_proj);
+
+    if !base_proj.is_dir() {
+        return DevProjectInspection {
+            project_path: proj_display,
+            log4j_file: None,
+            log4j_needs_fix: false,
+            log4j_entries: Vec::new(),
+            database_properties_file: None,
+            propertie_location_file: None,
+            propertie_location_value: None,
+            propertie_location_needs_fix: false,
+            set_batch_path_file: None,
+            classes_dir: None,
+            lib_dir: None,
+            bat_folder: None,
+            bat_files: Vec::new(),
+            batch_log_name: None,
+            app_log_name: None,
+            log_file_path: None,
+            app_log_file_path: None,
+            log_folder_path: None,
+        };
+    }
+
+    let log4j_pb = find_dev_log4j_file(&proj_display);
+    let db_pb = crate::modules::db_manager::find_dev_database_properties(&proj_display);
+    let prop_loc_pb = find_dev_propertie_location_file(&proj_display);
+    let set_batch_pb = find_dev_set_batch_path_file(&proj_display);
+    let classes_pb = resolve_dev_classes_dir(&base_proj);
+    let lib_pb = [base_proj.join("batch").join("lib"), base_proj.join("lib")]
+        .into_iter()
+        .find(|d| d.is_dir());
+
+    let log4j_entries = log4j_pb
+        .as_deref()
+        .map(|p| parse_dev_log4j_entries(p, &base_proj))
+        .unwrap_or_default();
+    let log4j_needs_fix = log4j_entries.iter().any(|e| e.needs_fix);
+
+    let expected_props_dir = resolve_dev_expected_properties_dir(
+        &base_proj,
+        log4j_pb.as_deref(),
+        db_pb.as_deref(),
+    );
+    let expected_props_key = normalize_path_key(&expected_props_dir);
+    let prop_loc_val = prop_loc_pb
+        .as_deref()
+        .and_then(read_propertie_location_value);
+    let prop_loc_needs_fix = if prop_loc_pb.is_some() {
+        match prop_loc_val {
+            Some(ref cur) => {
+                let cur_key = cur.trim().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+                cur_key != expected_props_key
+            }
+            None => true,
+        }
+    } else {
+        false
+    };
+
+    let bat_dir_opt = [
+        base_proj.join("batch").join("batfiles"),
+        base_proj.join("batfiles"),
+        base_proj.join("batch"),
+    ]
+    .into_iter()
+    .find(|d| d.is_dir());
+    let (bat_folder, bat_files) = match bat_dir_opt {
+        Some(dir) => {
+            let files: Vec<BatFileInfo> = list_bat_files_in_dir(&dir)
+                .into_iter()
+                .filter(|f| !f.name.eq_ignore_ascii_case("SetBatchPath.bat"))
+                .collect();
+            (Some(format_display_windows_path(&dir)), files)
+        }
+        None => (None, Vec::new()),
+    };
+
+    let log_pairs: Vec<(String, String)> = log4j_entries
+        .iter()
+        .filter(|e| !e.file_name.is_empty())
+        .map(|e| (e.appender.clone(), e.file_name.clone()))
+        .collect();
+    let (batch_log_name, app_log_name) = select_primary_batch_and_app_logs(&log_pairs);
+
+    let resolve_entry_win_path = |fname_opt: Option<&str>| -> Option<String> {
+        let fname = fname_opt?;
+        let entry = log4j_entries
+            .iter()
+            .find(|e| e.file_name.eq_ignore_ascii_case(fname))?;
+        let raw_win = entry.file_path.trim().replace('/', "\\");
+        if raw_win.is_empty() {
+            None
+        } else {
+            Some(raw_win)
+        }
+    };
+
+    let log_file_path = resolve_entry_win_path(batch_log_name.as_deref());
+    let app_log_file_path = resolve_entry_win_path(app_log_name.as_deref());
+    let log_folder_path = log_file_path
+        .as_deref()
+        .or(app_log_file_path.as_deref())
+        .and_then(|fp| Path::new(fp).parent())
+        .map(|p| format_display_windows_path(p))
+        .or_else(|| Some(format_display_windows_path(&base_proj.join("log"))));
+
+    DevProjectInspection {
+        project_path: proj_display,
+        log4j_file: log4j_pb.as_deref().map(format_display_windows_path),
+        log4j_needs_fix,
+        log4j_entries,
+        database_properties_file: db_pb.as_deref().map(format_display_windows_path),
+        propertie_location_file: prop_loc_pb.as_deref().map(format_display_windows_path),
+        propertie_location_value: prop_loc_val,
+        propertie_location_needs_fix: prop_loc_needs_fix,
+        set_batch_path_file: set_batch_pb.as_deref().map(format_display_windows_path),
+        classes_dir: classes_pb.as_deref().map(format_display_windows_path),
+        lib_dir: lib_pb.as_deref().map(format_display_windows_path),
+        bat_folder,
+        bat_files,
+        batch_log_name,
+        app_log_name,
+        log_file_path,
+        app_log_file_path,
+        log_folder_path,
+    }
+}
+
+fn update_dev_log4j_file(log4j_file: &Path, base_proj: &Path) -> Result<bool, String> {
+    let bytes = fs::read(log4j_file)
+        .map_err(|e| format!("Failed to read {}: {}", log4j_file.display(), e))?;
+    let (content, orig_encoding) = detect_and_decode_text(&bytes);
+    let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let trailing_newline = content.ends_with('\n');
+    let proj_slash = dev_project_slash_root(base_proj);
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut changed = false;
+
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('!') {
+            if let Some(eq_idx) = raw_line.find('=') {
+                let lhs = &raw_line[..eq_idx];
+                let rhs = &raw_line[eq_idx + 1..];
+                let key_trim = lhs.trim();
+                let key_lower = key_trim.to_lowercase();
+                let rhs_trim = rhs.trim();
+
+                if let Some(rest) = key_lower.strip_prefix("log4j.appender.") {
+                    if let Some(dot_rel) = rest.find('.') {
+                        if &rest[dot_rel + 1..] == "file" && !rhs_trim.contains('@') {
+                            let decoded = unescape_properties_value(rhs_trim).replace("\\\\", "/");
+                            if let Some(tail) = extract_dev_log_tail(&decoded) {
+                                let target_display = format!("{}/log/{}", proj_slash, tail);
+                                let target_escaped = escape_properties_value(&target_display);
+                                if rhs_trim != target_escaped {
+                                    let leading_eq_ws: String = rhs
+                                        .chars()
+                                        .take_while(|c| c.is_whitespace())
+                                        .collect();
+                                    let spacing = if leading_eq_ws.is_empty() {
+                                        " "
+                                    } else {
+                                        leading_eq_ws.as_str()
+                                    };
+                                    out_lines.push(format!("{}={}{}", lhs, spacing, target_escaped));
+                                    changed = true;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out_lines.push(raw_line.to_string());
+    }
+
+    if !changed {
+        return Ok(false);
+    }
+
+    let mut new_text = out_lines.join(line_ending);
+    if trailing_newline {
+        new_text.push_str(line_ending);
+    }
+
+    let encoded = match orig_encoding {
+        TextEncoding::ShiftJis => {
+            crate::modules::encoding::encode_shift_jis(&new_text)
+                .or_else(|_| encode_text(&new_text, TextEncoding::Utf8))?
+        }
+        other => encode_text(&new_text, other)?,
+    };
+    fs::write(log4j_file, encoded)
+        .map_err(|e| format!("Failed to update {}: {}", log4j_file.display(), e))?;
+    Ok(true)
+}
+
+fn update_dev_propertie_location_file(
+    prop_loc_file: &Path,
+    expected_props_dir: &Path,
+) -> Result<bool, String> {
+    let bytes = fs::read(prop_loc_file)
+        .map_err(|e| format!("Failed to read {}: {}", prop_loc_file.display(), e))?;
+    let (content, orig_encoding) = detect_and_decode_text(&bytes);
+    let line_ending = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let expected_win = format_display_windows_path(expected_props_dir);
+    let expected_key = normalize_path_key(expected_props_dir);
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut replaced = false;
+    let mut changed = false;
+
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if !replaced && !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('!') {
+            replaced = true;
+            let cur_key = trimmed.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+            if cur_key != expected_key {
+                changed = true;
+                out_lines.push(expected_win.clone());
+                continue;
+            }
+        }
+        out_lines.push(raw_line.to_string());
+    }
+
+    if !replaced {
+        changed = true;
+        out_lines.push(expected_win);
+    }
+
+    if !changed {
+        return Ok(false);
+    }
+
+    let mut new_text = out_lines.join(line_ending);
+    if content.ends_with('\n') || out_lines.len() == 1 {
+        new_text.push_str(line_ending);
+    }
+
+    let encoded = match orig_encoding {
+        TextEncoding::ShiftJis => crate::modules::encoding::encode_shift_jis(&new_text)
+            .or_else(|_| encode_text(&new_text, TextEncoding::Utf8))?,
+        _ if !new_text.is_ascii() => crate::modules::encoding::encode_shift_jis(&new_text)
+            .or_else(|_| encode_text(&new_text, orig_encoding))?,
+        other => encode_text(&new_text, other)?,
+    };
+    fs::write(prop_loc_file, encoded)
+        .map_err(|e| format!("Failed to update {}: {}", prop_loc_file.display(), e))?;
+    Ok(true)
+}
+
+/// Apply Auto Config fixes for Dev Mode (`stcliblog4j.properties` log file paths & `propertie.location`).
+pub fn run_dev_auto_config(
+    project_path: &str,
+    java_home: Option<&str>,
+) -> Result<AutoConfigResult, String> {
+    let base_proj = normalize_dev_project_root(project_path);
+    if !base_proj.is_dir() {
+        return Err(format!(
+            "Project directory does not exist: {}",
+            project_path
+        ));
+    }
+
+    let proj_display = format_display_windows_path(&base_proj);
+    let safe_proj = dev_project_slash_root(&base_proj);
+    let active_java_home = resolve_active_java_home(java_home);
+
+    let log4j_pb = find_dev_log4j_file(&proj_display);
+    let db_pb = crate::modules::db_manager::find_dev_database_properties(&proj_display);
+    let prop_loc_pb = find_dev_propertie_location_file(&proj_display);
+
+    let mut changes: Vec<String> = Vec::new();
+    let mut updated_any = false;
+
+    if let Some(ref lp) = log4j_pb {
+        if update_dev_log4j_file(lp, &base_proj)? {
+            updated_any = true;
+            changes.push(format!(
+                "stcliblog4j.properties log paths -> {}/log/*.log",
+                safe_proj
+            ));
+        }
+        let log_dir = base_proj.join("log");
+        if !log_dir.exists() {
+            let _ = fs::create_dir_all(&log_dir);
+        }
+    }
+
+    if let Some(ref plp) = prop_loc_pb {
+        let expected_props_dir = resolve_dev_expected_properties_dir(
+            &base_proj,
+            log4j_pb.as_deref(),
+            db_pb.as_deref(),
+        );
+        if update_dev_propertie_location_file(plp, &expected_props_dir)? {
+            updated_any = true;
+            changes.push(format!(
+                "propertie.location -> {}",
+                format_display_windows_path(&expected_props_dir)
+            ));
+        }
+    }
+
+    if log4j_pb.is_none() && prop_loc_pb.is_none() {
+        return Err("No stcliblog4j.properties or propertie.location found in this Dev project.".to_string());
+    }
+
+    let message = if changes.is_empty() {
+        "All Dev configuration files are already up to date.".to_string()
+    } else {
+        format!("Applied Dev configuration updates:\n- {}", changes.join("\n- "))
+    };
+
+    Ok(AutoConfigResult {
+        success: true,
+        build_xml_updated: false,
+        build_xml_javac_path: None,
+        resolved_java_home: active_java_home,
+        properties_file: log4j_pb
+            .or(prop_loc_pb)
+            .map(|p| format_display_windows_path(&p)),
+        properties_updated: updated_any,
+        batch_safe_project_path: safe_proj,
+        changes,
+        message,
+    })
+}
+
+/// Open a configured log file in Dev Mode (reads paths from `stcliblog4j.properties` and `<project>/log`).
+pub fn open_dev_log_file(
+    project_path: Option<&str>,
+    log_folder_path: Option<&str>,
+    file_name: &str,
+) -> Result<String, String> {
+    let clean_name = file_name.trim();
+    if clean_name.is_empty() {
+        return Err("Log file name cannot be empty.".to_string());
+    }
+
+    let Some(proj_raw) = project_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err("Please select a project directory first.".to_string());
+    };
+
+    let base_proj = normalize_dev_project_root(proj_raw);
+    let insp = inspect_dev_project(&format_display_windows_path(&base_proj));
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for entry in &insp.log4j_entries {
+        if entry.file_name.eq_ignore_ascii_case(clean_name) && !entry.file_path.is_empty() {
+            candidates.push(PathBuf::from(entry.file_path.replace('/', "\\")));
+        }
+    }
+    if let Some(folder) = log_folder_path.map(str::trim).filter(|s| !s.is_empty()) {
+        candidates.push(PathBuf::from(folder.replace('/', "\\")).join(clean_name));
+    }
+    if let Some(ref insp_folder) = insp.log_folder_path {
+        candidates.push(PathBuf::from(insp_folder.replace('/', "\\")).join(clean_name));
+    }
+    candidates.push(base_proj.join("log").join(clean_name));
+
+    let mut deduped = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for c in candidates {
+        let k = normalize_path_key(&c);
+        if !k.is_empty() && seen.insert(k) {
+            deduped.push(c);
+        }
+    }
+
+    for c in &deduped {
+        if c.is_file() {
+            let win_path = c.to_string_lossy().replace('/', "\\");
+            return open_file_with_os_default(&win_path);
+        }
+    }
+
+    let expected = deduped
+        .first()
+        .map(|p| format_display_windows_path(p))
+        .unwrap_or_else(|| format_display_windows_path(&base_proj.join("log").join(clean_name)));
+    Err(format!(
+        "Log file does not exist yet: {}\nRun a Dev batch job to generate logs.",
+        expected
+    ))
+}
+
+/// Truncate `.log` files for Dev Mode inside `<project>/log` and paths resolved from `stcliblog4j.properties`.
+pub fn clear_dev_log_files(
+    project_path: Option<&str>,
+    log_folder_path: Option<&str>,
+    batch_log_name: Option<&str>,
+    app_log_name: Option<&str>,
+) -> Result<ClearLogsResult, String> {
+    let Some(proj_raw) = project_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err("Please select a project directory first.".to_string());
+    };
+    let base_proj = normalize_dev_project_root(proj_raw);
+    let insp = inspect_dev_project(&format_display_windows_path(&base_proj));
+
+    let mut candidate_dirs: Vec<PathBuf> = Vec::new();
+    for entry in &insp.log4j_entries {
+        let p = PathBuf::from(entry.file_path.replace('/', "\\"));
+        if let Some(parent) = p.parent() {
+            candidate_dirs.push(parent.to_path_buf());
+        }
+    }
+    if let Some(folder) = log_folder_path.map(str::trim).filter(|s| !s.is_empty()) {
+        candidate_dirs.push(PathBuf::from(folder.replace('/', "\\")));
+    }
+    if let Some(ref insp_folder) = insp.log_folder_path {
+        candidate_dirs.push(PathBuf::from(insp_folder.replace('/', "\\")));
+    }
+    candidate_dirs.push(base_proj.join("log"));
+
+    let mut deduped_dirs = Vec::new();
+    let mut seen_dirs = std::collections::HashSet::new();
+    for dir in candidate_dirs {
+        let expanded = resolve_long_path_best_effort(&dir);
+        let key = normalize_path_key(&expanded);
+        if !key.is_empty() && seen_dirs.insert(key) {
+            deduped_dirs.push(expanded);
+        }
+    }
+
+    truncate_log_files_in_dirs(deduped_dirs, batch_log_name, app_log_name)
+}
+
+pub struct DevBatRunPrep {
+    pub wrapper_bat: PathBuf,
+    pub setpath_bat: PathBuf,
+    pub argfile: Option<PathBuf>,
+    pub temp_files: Vec<PathBuf>,
+}
+
+struct TempFilesGuard {
+    files: Vec<PathBuf>,
+}
+
+impl Drop for TempFilesGuard {
+    fn drop(&mut self) {
+        for f in &self.files {
+            let _ = fs::remove_file(f);
+        }
+    }
+}
+
+fn is_dev_mode(mode: Option<&str>) -> bool {
+    mode.map(|m| m.trim().eq_ignore_ascii_case("dev"))
+        .unwrap_or(false)
+}
+
+fn extract_jvm_flags_from_set_batch_path(content: &str) -> Vec<String> {
+    for raw_line in content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || trimmed.to_lowercase().starts_with("rem ") {
+            continue;
+        }
+        let normalized_ws = trimmed.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lower = normalized_ws.to_lowercase();
+        if lower.starts_with("set execjava=") {
+            let rhs = &normalized_ws["set execjava=".len()..];
+            let mut flags = Vec::new();
+            let mut skip_next = false;
+            for tok in rhs.split_whitespace() {
+                if skip_next {
+                    skip_next = false;
+                    continue;
+                }
+                if tok.eq_ignore_ascii_case("-classpath") || tok.eq_ignore_ascii_case("-cp") {
+                    skip_next = true;
+                    continue;
+                }
+                if tok.starts_with("-X")
+                    || tok.starts_with("-D")
+                    || tok.eq_ignore_ascii_case("-server")
+                {
+                    flags.push(tok.to_string());
+                }
+            }
+            if !flags.is_empty() {
+                return flags;
+            }
+        }
+    }
+
+    vec![
+        "-Xms192m".to_string(),
+        "-Xmx2048m".to_string(),
+        "-Dfile.encoding=MS932".to_string(),
+    ]
+}
+
+fn resolve_dev_classpath_entries(
+    base_proj: &Path,
+    safe_java: &str,
+    set_batch_path: Option<&Path>,
+) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+
+    let mut push_entry = |p: &Path| {
+        let safe = to_batch_safe_path(&p.to_string_lossy()).replace('\\', "/");
+        if !safe.is_empty() {
+            let key = safe.to_lowercase();
+            if seen.insert(key) {
+                entries.push(safe);
+            }
+        }
+    };
+
+    if let Some(classes_dir) = resolve_dev_classes_dir(base_proj) {
+        push_entry(&classes_dir);
+    }
+
+    let mut jar_count = 0usize;
+    if let Some(sbp) = set_batch_path {
+        if let Ok(bytes) = fs::read(sbp) {
+            let (content, _) = detect_and_decode_text(&bytes);
+            for raw_line in content.lines() {
+                let trimmed = raw_line.trim();
+                let lower = trimmed.to_lowercase();
+                if trimmed.is_empty() || lower.starts_with("rem ") {
+                    continue;
+                }
+                for raw_tok in trimmed.split([';', '=']) {
+                    let tok = raw_tok.trim().trim_matches('"');
+                    let tok_lower = tok.to_lowercase();
+                    if !tok_lower.ends_with(".jar")
+                        || tok.contains('@')
+                        || tok_lower.contains("jrt-fs.jar")
+                    {
+                        continue;
+                    }
+                    let norm_tok = tok.replace('/', "\\");
+                    let jar_candidate = if let Some(lib_pos) = norm_tok.to_lowercase().find("\\lib\\") {
+                        let rel_jar = &norm_tok[lib_pos + 1..];
+                        [base_proj.join("batch").join(rel_jar), base_proj.join(rel_jar)]
+                            .into_iter()
+                            .find(|c| c.is_file())
+                    } else if let Some(fname) = Path::new(&norm_tok).file_name() {
+                        [
+                            base_proj.join("batch").join("lib").join(fname),
+                            base_proj.join("lib").join(fname),
+                        ]
+                        .into_iter()
+                        .find(|c| c.is_file())
+                    } else {
+                        None
+                    };
+                    if let Some(jp) = jar_candidate {
+                        push_entry(&jp);
+                        jar_count += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if jar_count == 0 {
+        let dot_classpath = base_proj.join(".classpath");
+        if dot_classpath.is_file() {
+            if let Ok(bytes) = fs::read(&dot_classpath) {
+                let (content, _) = detect_and_decode_text(&bytes);
+                for line in content.lines() {
+                    if line.contains("kind=\"lib\"") {
+                        if let Some(p_idx) = line.find("path=\"") {
+                            let rest = &line[p_idx + "path=\"".len()..];
+                            if let Some(end_q) = rest.find('"') {
+                                let rel = rest[..end_q].trim().replace('/', "\\");
+                                let candidate = base_proj.join(rel);
+                                if candidate.is_file() {
+                                    push_entry(&candidate);
+                                    jar_count += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if jar_count == 0 {
+        for lib_dir in [base_proj.join("batch").join("lib"), base_proj.join("lib")] {
+            if lib_dir.is_dir() {
+                if let Ok(read_dir) = fs::read_dir(&lib_dir) {
+                    let mut jars: Vec<PathBuf> = read_dir
+                        .flatten()
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            p.is_file()
+                                && p.extension()
+                                    .and_then(|ex| ex.to_str())
+                                    .map(|ex| ex.eq_ignore_ascii_case("jar"))
+                                    .unwrap_or(false)
+                        })
+                        .collect();
+                    jars.sort();
+                    for jp in jars {
+                        push_entry(&jp);
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    let jrt_fs = PathBuf::from(safe_java).join("lib").join("jrt-fs.jar");
+    if jrt_fs.is_file() {
+        push_entry(&jrt_fs);
+    }
+
+    entries
+}
+
+/// Build temporary runtime `setPath` + transformed wrapper `.bat` in `%TEMP%` for Dev Mode execution.
+/// Never modifies the original project `.bat` or `SetBatchPath.bat` files on disk.
+pub fn prepare_dev_bat_wrapper(
+    bat_path: &Path,
+    project_path: &str,
+    java_home: Option<&str>,
+) -> Result<DevBatRunPrep, String> {
+    let resolved_jh = resolve_active_java_home(java_home).ok_or_else(|| {
+        "Java (JDK) is not configured. Please select a JDK in Footer -> Java before running Dev batch scripts."
+            .to_string()
+    })?;
+    let base_proj = normalize_dev_project_root(project_path);
+    if !base_proj.is_dir() {
+        return Err(format!(
+            "Dev project directory does not exist: {}",
+            project_path
+        ));
+    }
+
+    let safe_proj = to_batch_safe_path(&base_proj.to_string_lossy())
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\");
+    let safe_java = to_batch_safe_path(&resolved_jh)
+        .trim_end_matches(['\\', '/'])
+        .replace('/', "\\");
+
+    let set_batch_path = find_dev_set_batch_path_file(&base_proj.to_string_lossy());
+    let jvm_flags = match set_batch_path.as_deref().and_then(|p| fs::read(p).ok()) {
+        Some(bytes) => {
+            let (txt, _) = detect_and_decode_text(&bytes);
+            extract_jvm_flags_from_set_batch_path(&txt)
+        }
+        None => vec![
+            "-Xms192m".to_string(),
+            "-Xmx2048m".to_string(),
+            "-Dfile.encoding=MS932".to_string(),
+        ],
+    };
+
+    let cp_entries = resolve_dev_classpath_entries(&base_proj, &safe_java, set_batch_path.as_deref());
+    let cp_joined = cp_entries.join(";");
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = PS_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp_dir = std::env::temp_dir();
+
+    let setpath_bat = temp_dir.join(format!(
+        "bh_dev_setpath_{}_{}_{}.bat",
+        std::process::id(),
+        nanos,
+        seq
+    ));
+    let wrapper_bat = temp_dir.join(format!(
+        "bh_dev_run_{}_{}_{}.bat",
+        std::process::id(),
+        nanos,
+        seq
+    ));
+
+    let jrt_fs = PathBuf::from(&safe_java).join("lib").join("jrt-fs.jar");
+    let mut temp_files = Vec::new();
+    let mut argfile_opt: Option<PathBuf> = None;
+
+    let mut setpath_lines = vec![
+        "@echo off".to_string(),
+        format!("set JAVA_HOME={}", safe_java),
+        format!("set BATCH_HOME={}", safe_proj),
+        format!("set BATCHF_HOME={}", safe_proj),
+    ];
+
+    if jrt_fs.is_file() && !cp_joined.is_empty() {
+        let argfile_path = temp_dir.join(format!(
+            "bh_dev_cp_{}_{}_{}.argfile",
+            std::process::id(),
+            nanos,
+            seq
+        ));
+        let arg_content = format!("-classpath\r\n\"{}\"\r\n", cp_joined);
+        fs::write(&argfile_path, arg_content.as_bytes()).map_err(|e| {
+            format!(
+                "Failed to write Java argfile '{}': {}",
+                argfile_path.display(),
+                e
+            )
+        })?;
+        let argfile_win = format_display_windows_path(&argfile_path);
+        setpath_lines.push(format!("set JRECLASSPATH=\"{}\"", cp_joined));
+        setpath_lines.push(format!(
+            "set EXECJAVA=\"%JAVA_HOME%\\bin\\java\" {} \"@{}\"",
+            jvm_flags.join(" "),
+            argfile_win
+        ));
+        temp_files.push(argfile_path.clone());
+        argfile_opt = Some(argfile_path);
+    } else {
+        setpath_lines.push(format!("set JRECLASSPATH=\"{}\"", cp_joined));
+        setpath_lines.push(format!(
+            "set EXECJAVA=\"%JAVA_HOME%\\bin\\java\" {} -classpath %JRECLASSPATH%",
+            jvm_flags.join(" ")
+        ));
+    }
+
+    setpath_lines.push("cd /d \"%BATCH_HOME%\"".to_string());
+    let setpath_body = format!("{}\r\n", setpath_lines.join("\r\n"));
+    let setpath_bytes = crate::modules::encoding::encode_shift_jis(&setpath_body)
+        .unwrap_or_else(|_| setpath_body.into_bytes());
+    fs::write(&setpath_bat, setpath_bytes).map_err(|e| {
+        format!(
+            "Failed to write Dev setPath script '{}': {}",
+            setpath_bat.display(),
+            e
+        )
+    })?;
+    temp_files.push(setpath_bat.clone());
+
+    let orig_bytes = fs::read(bat_path)
+        .map_err(|e| format!("Failed to read batch file '{}': {}", bat_path.display(), e))?;
+    let (orig_text, orig_encoding) = detect_and_decode_text(&orig_bytes);
+
+    let setpath_win = format_display_windows_path(&setpath_bat);
+    let setpath_call_line = format!("CALL \"{}\"", setpath_win);
+
+    let has_existing_setpath_call = orig_text.lines().any(|line| {
+        let t = line.trim().to_lowercase();
+        t.starts_with("call ") && t.contains("setbatchpath.bat")
+    });
+
+    let mut wrapped_lines: Vec<String> = Vec::new();
+    let mut injected_top_setpath = false;
+
+    for raw_line in orig_text.lines() {
+        let mut line = raw_line
+            .replace("@filter.shellscript.baseDirectory.value@", &safe_proj)
+            .replace("@filter.shellscript.javaHome.value@", &safe_java)
+            .replace("@filter.javahome.baseDirectory.value@", &safe_java);
+
+        let trimmed_lower = line.trim().to_lowercase();
+        if trimmed_lower.starts_with("call ") && trimmed_lower.contains("setbatchpath.bat") {
+            line = setpath_call_line.clone();
+            injected_top_setpath = true;
+            wrapped_lines.push(line);
+            continue;
+        }
+
+        if !has_existing_setpath_call && !injected_top_setpath {
+            if trimmed_lower == "@echo off" || trimmed_lower == "echo off" {
+                wrapped_lines.push(line);
+                wrapped_lines.push(setpath_call_line.clone());
+                injected_top_setpath = true;
+                continue;
+            }
+            wrapped_lines.push(setpath_call_line.clone());
+            injected_top_setpath = true;
+        }
+
+        wrapped_lines.push(line);
+    }
+
+    if !injected_top_setpath {
+        wrapped_lines.insert(0, setpath_call_line);
+    }
+
+    let wrapper_text = format!("{}\r\n", wrapped_lines.join("\r\n"));
+    let wrapper_bytes = match orig_encoding {
+        TextEncoding::ShiftJis => crate::modules::encoding::encode_shift_jis(&wrapper_text)
+            .unwrap_or_else(|_| wrapper_text.as_bytes().to_vec()),
+        _ => crate::modules::encoding::encode_shift_jis(&wrapper_text)
+            .unwrap_or_else(|_| wrapper_text.as_bytes().to_vec()),
+    };
+    fs::write(&wrapper_bat, wrapper_bytes).map_err(|e| {
+        format!(
+            "Failed to write Dev wrapper script '{}': {}",
+            wrapper_bat.display(),
+            e
+        )
+    })?;
+    temp_files.push(wrapper_bat.clone());
+
+    Ok(DevBatRunPrep {
+        wrapper_bat,
+        setpath_bat,
+        argfile: argfile_opt,
+        temp_files,
     })
 }
 
@@ -3772,12 +4920,20 @@ pub fn write_ps1_with_bom(path: &Path, script: &str) -> Result<(), String> {
 
 /// Append self-cleanup statement so a launched `.ps1` file removes itself from `%TEMP%`.
 pub fn append_ps1_self_cleanup(script: &str, ps1_path: &Path) -> String {
-    let safe_ps1 = ps_escape_single(&ps1_path.to_string_lossy());
-    format!(
-        "{}\r\ntry {{ Remove-Item -LiteralPath '{}' -Force -ErrorAction SilentlyContinue }} catch {{}}\r\n",
-        script.trim_end(),
-        safe_ps1
-    )
+    append_ps1_cleanup_files(script, &[ps1_path.to_path_buf()])
+}
+
+pub fn append_ps1_cleanup_files(script: &str, paths: &[PathBuf]) -> String {
+    let mut out = script.trim_end().to_string();
+    for p in paths {
+        let safe = ps_escape_single(&p.to_string_lossy());
+        out.push_str(&format!(
+            "\r\ntry {{ Remove-Item -LiteralPath '{}' -Force -ErrorAction SilentlyContinue }} catch {{}}",
+            safe
+        ));
+    }
+    out.push_str("\r\n");
+    out
 }
 
 /// Spawn `conhost.exe powershell.exe <args...>` so `GetConsoleWindow()` resolves cleanly,
@@ -4226,6 +5382,7 @@ fn build_ps_meta_write_block(meta_file_path: &str) -> String {
     format!(
         r#"try {{
     $__metaObj = @{{
+        completed = $true
         exit_code = $__bh_exit
         screenshot_saved = [bool]$__bh_shot_ok
         screenshot_error = if ($__bh_shot_ok -or [string]::IsNullOrEmpty($__bh_shot_err)) {{ $null }} else {{ $__bh_shot_err }}
@@ -4273,8 +5430,33 @@ pub fn build_powershell_run_script_on_monitor(
     meta_file_path: Option<&str>,
     monitor_anchor: Option<(i32, i32)>,
 ) -> String {
+    build_powershell_run_script_on_monitor_with_exec(
+        parent_dir,
+        file_name,
+        None,
+        setting,
+        save_image_path,
+        None,
+        meta_file_path,
+        monitor_anchor,
+    )
+}
+
+fn build_powershell_run_script_on_monitor_with_exec(
+    parent_dir: &str,
+    file_name: &str,
+    exec_path_override: Option<&Path>,
+    setting: &crate::modules::app_config::UserSetting,
+    save_image_path: Option<&str>,
+    out_file_path: Option<&str>,
+    meta_file_path: Option<&str>,
+    monitor_anchor: Option<(i32, i32)>,
+) -> String {
     let safe_dir = ps_escape_single(parent_dir);
     let safe_file = ps_escape_single(file_name);
+    let exec_target = exec_path_override
+        .map(|p| ps_escape_single(&p.to_string_lossy()))
+        .unwrap_or_else(|| format!(".\\{}", safe_file));
     let preamble = build_ps_win32_preamble(
         file_name,
         setting.ps_window_width,
@@ -4287,6 +5469,57 @@ pub fn build_powershell_run_script_on_monitor(
         build_ps_capture_block(setting.auto_capture_clipboard, save_image_path, None)
     } else {
         "$__bh_shot_ok = $false\n$__bh_shot_err = ''".to_string()
+    };
+
+    let (exec_block, out_write_block) = if let Some(out_path) = out_file_path {
+        let safe_out = ps_escape_single(out_path);
+        (
+            format!(
+                r#"$__bh_lines = New-Object System.Collections.Generic.List[string]
+try {{
+    & '{exec_target}' 2>&1 | ForEach-Object {{
+        $__s = $_.ToString()
+        $__bh_lines.Add($__s)
+        Write-Host $__s
+    }}
+    if ($null -ne $LASTEXITCODE) {{
+        $__bh_exit = [int]$LASTEXITCODE
+    }} elseif (-not $?) {{
+        $__bh_exit = 1
+    }}
+}} catch {{
+    $__errLine = $_.Exception.Message
+    if ($__errLine) {{
+        $__bh_lines.Add($__errLine)
+        Write-Host $__errLine -ForegroundColor Red
+    }}
+    $__bh_exit = 1
+}}"#,
+                exec_target = exec_target
+            ),
+            format!(
+                "try {{\n    [System.IO.File]::WriteAllLines('{safe_out}', $__bh_lines, (New-Object System.Text.UTF8Encoding($false)))\n}} catch {{}}",
+                safe_out = safe_out
+            ),
+        )
+    } else {
+        (
+            format!(
+                r#"try {{
+    & '{exec_target}'
+    if ($null -ne $LASTEXITCODE) {{
+        $__bh_exit = [int]$LASTEXITCODE
+    }} elseif (-not $?) {{
+        $__bh_exit = 1
+    }}
+}} catch {{
+    $__bh_exit = 1
+    Write-Host $_.Exception.Message -ForegroundColor Red
+}}"#,
+                exec_target = exec_target
+            ),
+            String::new(),
+        )
     };
 
     let meta_block = meta_file_path
@@ -4316,26 +5549,19 @@ $__bh_exit = 0
 $__bh_shot_ok = $false
 $__bh_shot_err = ''
 $global:LASTEXITCODE = 0
-try {{
-    & '.\{safe_file}'
-    if ($null -ne $LASTEXITCODE) {{
-        $__bh_exit = [int]$LASTEXITCODE
-    }} elseif (-not $?) {{
-        $__bh_exit = 1
-    }}
-}} catch {{
-    $__bh_exit = 1
-    Write-Host $_.Exception.Message -ForegroundColor Red
-}}
+{exec_block}
 Write-Host -NoNewline ('PS ' + (Get-Location).Path + '>')
 {capture_block}
+{out_write_block}
 {meta_block}
 {prompt_hook}
 "#,
         preamble = preamble,
         safe_file = safe_file,
         safe_dir = safe_dir,
+        exec_block = exec_block,
         capture_block = capture_block,
+        out_write_block = out_write_block,
         meta_block = meta_block,
         prompt_hook = prompt_hook
     )
@@ -4371,8 +5597,33 @@ pub fn build_powershell_group_step_script_on_monitor(
     meta_file_path: &str,
     monitor_anchor: Option<(i32, i32)>,
 ) -> String {
+    build_powershell_group_step_script_on_monitor_with_exec(
+        parent_dir,
+        file_name,
+        None,
+        setting,
+        save_image_path,
+        out_file_path,
+        meta_file_path,
+        monitor_anchor,
+    )
+}
+
+fn build_powershell_group_step_script_on_monitor_with_exec(
+    parent_dir: &str,
+    file_name: &str,
+    exec_path_override: Option<&Path>,
+    setting: &crate::modules::app_config::UserSetting,
+    save_image_path: &str,
+    out_file_path: &str,
+    meta_file_path: &str,
+    monitor_anchor: Option<(i32, i32)>,
+) -> String {
     let safe_dir = ps_escape_single(parent_dir);
     let safe_file = ps_escape_single(file_name);
+    let exec_target = exec_path_override
+        .map(|p| ps_escape_single(&p.to_string_lossy()))
+        .unwrap_or_else(|| format!(".\\{}", safe_file));
     let safe_out = ps_escape_single(out_file_path);
     let preamble = build_ps_win32_preamble(
         file_name,
@@ -4393,7 +5644,7 @@ Write-Host ('PS ' + (Get-Location).Path + '> .\{safe_file}')
 $__bh_exit = 0
 $global:LASTEXITCODE = 0
 try {{
-    & '.\{safe_file}' 2>&1 | ForEach-Object {{
+    & '{exec_target}' 2>&1 | ForEach-Object {{
         $__s = $_.ToString()
         $__bh_lines.Add($__s)
         Write-Host $__s
@@ -4418,6 +5669,7 @@ try {{
         preamble = preamble,
         safe_dir = safe_dir,
         safe_file = safe_file,
+        exec_target = exec_target,
         capture_block = capture_block,
         safe_out = safe_out,
         meta_block = meta_block
@@ -4426,9 +5678,189 @@ try {{
 
 #[derive(Debug, Deserialize)]
 struct GroupPsMeta {
+    #[serde(default)]
+    completed: Option<bool>,
     exit_code: Option<i32>,
     screenshot_saved: bool,
     screenshot_error: Option<String>,
+}
+
+fn is_command_echo_prompt_line(trimmed: &str) -> bool {
+    let bytes = trimmed.as_bytes();
+    // Skip PowerShell command prompt echo lines like `PS C:\dir> ...`
+    if let Some(after_ps) = trimmed.strip_prefix("PS ") {
+        let ab = after_ps.as_bytes();
+        if ab.len() >= 3 && ab[0].is_ascii_alphabetic() && ab[1] == b':' && after_ps.contains('>') {
+            return true;
+        }
+    }
+    // Skip Windows CMD echoed command lines like `C:\path\to\dir>if errorlevel 1 echo ERROR`
+    if bytes.len() >= 4
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        if let Some(gt_idx) = trimmed.find('>') {
+            let after_gt = trimmed[gt_idx + 1..].trim();
+            if !after_gt.is_empty() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn truncate_error_snippet(line: &str) -> String {
+    let clean = line.trim();
+    if clean.chars().count() <= 180 {
+        return clean.to_string();
+    }
+    let prefix: String = clean.chars().take(177).collect();
+    format!("{}...", prefix)
+}
+
+fn is_benign_error_summary_line(lower: &str) -> bool {
+    lower.contains("0 error")
+        || lower.contains("errors: 0")
+        || lower.contains("errors=0")
+        || lower.contains("error_count=0")
+        || lower.contains("errorlevel=0")
+        || lower.contains("no error")
+        || lower.contains("without error")
+}
+
+/// Detect abnormal runtime, CMD, or JVM errors inside captured batch execution output.
+pub fn detect_abnormal_bat_output(stdout: &str, stderr: &str) -> Option<String> {
+    const FATAL_SUBSTRINGS: &[&str] = &[
+        "the input line is too long",
+        "\u{5165}\u{529b}\u{884c}\u{304c}\u{9577}\u{3059}\u{304e}\u{307e}\u{3059}",
+        "is not recognized as an internal or external command",
+        "\u{5185}\u{90e8}\u{30b3}\u{30de}\u{30f3}\u{30c9}\u{307e}\u{305f}\u{306f}\u{5916}\u{90e8}\u{30b3}\u{30de}\u{30f3}\u{30c9}",
+        "the syntax of the command is incorrect",
+        "\u{30b3}\u{30de}\u{30f3}\u{30c9}\u{306e}\u{69cb}\u{6587}\u{304c}\u{8aa4}\u{3063}\u{3066}\u{3044}\u{307e}\u{3059}",
+        "the system cannot find the path specified",
+        "\u{6307}\u{5b9a}\u{3055}\u{308c}\u{305f}\u{30d1}\u{30b9}\u{304c}\u{898b}\u{3064}\u{304b}\u{308a}\u{307e}\u{305b}\u{3093}",
+        "the system cannot find the file specified",
+        "\u{6307}\u{5b9a}\u{3055}\u{308c}\u{305f}\u{30d5}\u{30a1}\u{30a4}\u{30eb}\u{304c}\u{898b}\u{3064}\u{304b}\u{308a}\u{307e}\u{305b}\u{3093}",
+        "the filename, directory name, or volume label syntax is incorrect",
+        "cannot find the batch label specified",
+        "was unexpected at this time",
+        "the process cannot access the file because it is being used by another process",
+        "terminate batch job",
+        "\u{30d0}\u{30c3}\u{30c1} \u{30b8}\u{30e7}\u{30d6}\u{3092}\u{7d42}\u{4e86}\u{3057}\u{307e}\u{3059}\u{304b}",
+        "error: could not find or load main class",
+        "error: a jni error has occurred",
+        "error: invalid or corrupt jarfile",
+        "error: unable to access jarfile",
+        "error occurred during initialization of vm",
+        "unrecognized option:",
+        "unrecognized vm option",
+        "exception in thread \"",
+        "caused by: java.",
+        "caused by: javax.",
+        "caused by: jakarta.",
+        "caused by: org.",
+        "caused by: com.",
+        "caused by: jp.",
+        "java.lang.noclassdeffounderror",
+        "java.lang.classnotfoundexception",
+        "java.lang.outofmemoryerror",
+        "java.lang.stackoverflowerror",
+        "java.lang.unsupportedclassversionerror",
+        "java.lang.nullpointerexception",
+        "java.lang.illegalargumentexception",
+        "java.lang.illegalstateexception",
+        "java.lang.runtimeexception",
+        "java.sql.sqlexception",
+        "org.postgresql.util.psqlexception",
+        "com.microsoft.sqlserver.jdbc.sqlserverexception",
+        "oracle.jdbc.oracledatabaseexception",
+        "log4j:error",
+        "build failed",
+        "\u{7570}\u{5e38}\u{7d42}\u{4e86}",
+    ];
+
+    for raw_line in stdout.lines().chain(stderr.lines()) {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() || is_command_echo_prompt_line(trimmed) {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+
+        if lower == "access is denied."
+            || lower == "\u{30a2}\u{30af}\u{30bb}\u{30b9}\u{304c}\u{62d2}\u{5426}\u{3055}\u{308c}\u{307e}\u{3057}\u{305f}\u{3002}"
+        {
+            return Some(truncate_error_snippet(trimmed));
+        }
+
+        if FATAL_SUBSTRINGS.iter().any(|pat| lower.contains(pat)) {
+            return Some(truncate_error_snippet(trimmed));
+        }
+
+        if lower.contains("[fatal]")
+            || lower.contains(" fatal ")
+            || lower.starts_with("fatal:")
+            || lower.starts_with("fatal ")
+        {
+            return Some(truncate_error_snippet(trimmed));
+        }
+
+        if lower.contains(" abend") || lower.starts_with("abend") {
+            return Some(truncate_error_snippet(trimmed));
+        }
+
+        if (lower.contains("[error]")
+            || lower.starts_with("error:")
+            || lower.starts_with("error ")
+            || lower.contains(" error "))
+            && !is_benign_error_summary_line(&lower)
+        {
+            return Some(truncate_error_snippet(trimmed));
+        }
+    }
+
+    None
+}
+
+/// Evaluate whether a batch run succeeded based on clean completion, exit code, and output inspection.
+pub fn evaluate_bat_execution_outcome(
+    completed_cleanly: bool,
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> (bool, Option<String>) {
+    if !completed_cleanly {
+        return (
+            false,
+            Some(
+                "Batch execution interrupted or console window closed before completion."
+                    .to_string(),
+            ),
+        );
+    }
+
+    let abnormal = detect_abnormal_bat_output(stdout, stderr);
+    if exit_code != Some(0) {
+        let base = format!(
+            "Exited with code {}",
+            exit_code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "unknown".to_string())
+        );
+        return match abnormal {
+            Some(detail) => (false, Some(format!("{} ({})", base, detail))),
+            None => (false, Some(base)),
+        };
+    }
+
+    if let Some(detail) = abnormal {
+        return (
+            false,
+            Some(format!("Abnormal output detected: {}", detail)),
+        );
+    }
+
+    (true, None)
 }
 
 /// Launch a `.bat` file in a dedicated Win32 console PowerShell window (`.\<file.bat>`).
@@ -4439,14 +5871,29 @@ pub fn execute_bat_in_powershell(
     project_path: Option<&str>,
     monitor_anchor: Option<(i32, i32)>,
 ) -> Result<BatLaunchResult, String> {
+    execute_bat_in_powershell_with_mode(app, tab_id, path, project_path, monitor_anchor, None, None)
+}
+
+/// Mode-aware individual `.bat` launcher supporting Dev Mode temporary `setPath` wrapper execution.
+pub fn execute_bat_in_powershell_with_mode(
+    app: Option<AppHandle>,
+    tab_id: Option<&str>,
+    path: &str,
+    project_path: Option<&str>,
+    monitor_anchor: Option<(i32, i32)>,
+    mode: Option<&str>,
+    java_home: Option<&str>,
+) -> Result<BatLaunchResult, String> {
     let setting = crate::modules::app_config::load_user_setting();
-    execute_bat_in_powershell_with_setting(
+    execute_bat_in_powershell_with_setting_and_mode(
         app,
         tab_id,
         path,
         project_path,
         &setting,
         monitor_anchor,
+        mode,
+        java_home,
     )
 }
 
@@ -4459,6 +5906,28 @@ pub fn execute_bat_in_powershell_with_setting(
     setting: &crate::modules::app_config::UserSetting,
     monitor_anchor: Option<(i32, i32)>,
 ) -> Result<BatLaunchResult, String> {
+    execute_bat_in_powershell_with_setting_and_mode(
+        app,
+        tab_id,
+        path,
+        project_path,
+        setting,
+        monitor_anchor,
+        None,
+        None,
+    )
+}
+
+pub fn execute_bat_in_powershell_with_setting_and_mode(
+    app: Option<AppHandle>,
+    tab_id: Option<&str>,
+    path: &str,
+    project_path: Option<&str>,
+    setting: &crate::modules::app_config::UserSetting,
+    monitor_anchor: Option<(i32, i32)>,
+    mode: Option<&str>,
+    java_home: Option<&str>,
+) -> Result<BatLaunchResult, String> {
     let clean_path = path.trim().trim_matches('"').replace('/', "\\");
     let p = Path::new(&clean_path);
     if !p.is_file() {
@@ -4470,6 +5939,16 @@ pub fn execute_bat_in_powershell_with_setting(
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .ok_or_else(|| "Invalid batch file name".to_string())?;
+
+    let dev_prep = if is_dev_mode(mode) {
+        let proj_str = project_path
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Please select a Dev project directory before running.".to_string())?;
+        Some(prepare_dev_bat_wrapper(p, proj_str, java_home)?)
+    } else {
+        None
+    };
 
     let mut planned_png: Option<String> = None;
     let mut screenshot_error: Option<String> = None;
@@ -4496,6 +5975,13 @@ pub fn execute_bat_in_powershell_with_setting(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let seq = PS_SCRIPT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let out_file_path = std::env::temp_dir().join(format!(
+        "bh_single_out_{}_{}_{}.txt",
+        std::process::id(),
+        nanos,
+        seq
+    ));
+    let out_file_str = out_file_path.to_string_lossy().to_string();
     let meta_file_path = std::env::temp_dir().join(format!(
         "bh_single_meta_{}_{}_{}.json",
         std::process::id(),
@@ -4504,17 +5990,29 @@ pub fn execute_bat_in_powershell_with_setting(
     ));
     let meta_file_str = meta_file_path.to_string_lossy().to_string();
 
-    let base_script = build_powershell_run_script_on_monitor(
+    let base_script = build_powershell_run_script_on_monitor_with_exec(
         &parent_str,
         &file_name,
+        dev_prep.as_ref().map(|d| d.wrapper_bat.as_path()),
         setting,
         planned_png.as_deref(),
+        Some(&out_file_str),
         Some(&meta_file_str),
         monitor_anchor,
     );
     let ps1_path = allocate_temp_ps1_path("bh_bat_run");
-    let full_script = append_ps1_self_cleanup(&base_script, &ps1_path);
-    write_ps1_with_bom(&ps1_path, &full_script)?;
+    let mut cleanup_paths = vec![ps1_path.clone()];
+    let dev_temp_files = dev_prep.map(|d| d.temp_files).unwrap_or_default();
+    cleanup_paths.extend(dev_temp_files.iter().cloned());
+    let full_script = append_ps1_cleanup_files(&base_script, &cleanup_paths);
+    if let Err(e) = write_ps1_with_bom(&ps1_path, &full_script) {
+        for f in &dev_temp_files {
+            let _ = fs::remove_file(f);
+        }
+        let _ = fs::remove_file(&out_file_path);
+        let _ = fs::remove_file(&meta_file_path);
+        return Err(e);
+    }
 
     let ps1_str = ps1_path.to_string_lossy().to_string();
     let mut child = match spawn_conhost_powershell(
@@ -4532,7 +6030,11 @@ pub fn execute_bat_in_powershell_with_setting(
         Ok(c) => c,
         Err(e) => {
             let _ = fs::remove_file(&ps1_path);
+            let _ = fs::remove_file(&out_file_path);
             let _ = fs::remove_file(&meta_file_path);
+            for f in &dev_temp_files {
+                let _ = fs::remove_file(f);
+            }
             return Err(e);
         }
     };
@@ -4546,6 +6048,9 @@ pub fn execute_bat_in_powershell_with_setting(
         let auto_save_on = setting.auto_save_image;
 
         std::thread::spawn(move || {
+            let _dev_cleanup = TempFilesGuard {
+                files: dev_temp_files,
+            };
             let max_wait = std::time::Duration::from_secs(600);
             let start = std::time::Instant::now();
             let mut exited_grace_checks = 0u8;
@@ -4553,11 +6058,25 @@ pub fn execute_bat_in_powershell_with_setting(
             while start.elapsed() < max_wait {
                 if meta_file_path.is_file() {
                     if let Ok(raw) = fs::read_to_string(&meta_file_path) {
+                        let captured_out = fs::read_to_string(&out_file_path)
+                            .unwrap_or_default()
+                            .trim_start_matches('\u{feff}')
+                            .to_string();
+                        let _ = fs::remove_file(&out_file_path);
                         let _ = fs::remove_file(&meta_file_path);
                         let clean_json = raw.trim_start_matches('\u{feff}').trim();
                         let parsed = serde_json::from_str::<GroupPsMeta>(clean_json).ok();
+                        let completed_cleanly = parsed
+                            .as_ref()
+                            .map(|m| m.completed.unwrap_or(true))
+                            .unwrap_or(false);
                         let exit_code = parsed.as_ref().and_then(|m| m.exit_code);
-                        let success = exit_code == Some(0);
+                        let (success, error_message) = evaluate_bat_execution_outcome(
+                            completed_cleanly,
+                            exit_code,
+                            &captured_out,
+                            "",
+                        );
 
                         let (shot_saved, shot_err) = if let Some(ref png_dest) = planned_png_clone {
                             let file_non_empty =
@@ -4599,6 +6118,7 @@ pub fn execute_bat_in_powershell_with_setting(
                                 bat_name: bat_name_clone,
                                 success,
                                 exit_code,
+                                error_message,
                                 screenshot_saved: shot_saved,
                                 screenshot_path: planned_png_clone,
                                 screenshot_error: shot_err,
@@ -4611,7 +6131,19 @@ pub fn execute_bat_in_powershell_with_setting(
                 if let Ok(Some(exit_status)) = child.try_wait() {
                     exited_grace_checks += 1;
                     if exited_grace_checks >= 4 {
+                        let captured_out = fs::read_to_string(&out_file_path)
+                            .unwrap_or_default()
+                            .trim_start_matches('\u{feff}')
+                            .to_string();
+                        let _ = fs::remove_file(&out_file_path);
                         let _ = fs::remove_file(&meta_file_path);
+                        let exit_code = exit_status.code().filter(|&c| c != 0);
+                        let (success, error_message) = evaluate_bat_execution_outcome(
+                            false,
+                            exit_code,
+                            &captured_out,
+                            "",
+                        );
                         let shot_err = if planned_png_clone.is_some() {
                             Some("PowerShell runner closed before batch completion.".to_string())
                         } else {
@@ -4624,8 +6156,9 @@ pub fn execute_bat_in_powershell_with_setting(
                                 tab_id: tab_id_clone,
                                 path: path_clone,
                                 bat_name: bat_name_clone,
-                                success: exit_status.success(),
-                                exit_code: exit_status.code(),
+                                success,
+                                exit_code,
+                                error_message,
                                 screenshot_saved: false,
                                 screenshot_path: planned_png_clone,
                                 screenshot_error: shot_err,
@@ -4638,8 +6171,29 @@ pub fn execute_bat_in_powershell_with_setting(
                 std::thread::sleep(std::time::Duration::from_millis(200));
             }
 
+            let _ = fs::remove_file(&out_file_path);
             let _ = fs::remove_file(&meta_file_path);
+            let _ = app_handle.emit_to(
+                "main",
+                "bat-execution-finished",
+                BatExecutionFinishedEvent {
+                    tab_id: tab_id_clone,
+                    path: path_clone,
+                    bat_name: bat_name_clone,
+                    success: false,
+                    exit_code: None,
+                    error_message: Some(
+                        "Batch execution timed out waiting for completion.".to_string(),
+                    ),
+                    screenshot_saved: false,
+                    screenshot_path: planned_png_clone,
+                    screenshot_error: initial_shot_err,
+                },
+            );
         });
+    } else {
+        let _ = fs::remove_file(&out_file_path);
+        let _ = fs::remove_file(&meta_file_path);
     }
 
     Ok(BatLaunchResult {
@@ -4677,6 +6231,7 @@ fn make_cancelled_step_result(
 fn run_hidden_bat_cmd(
     clean_path: &str,
     name: &str,
+    exec_target_str: &str,
     parent: &Path,
     start: std::time::Instant,
     screenshot_path: Option<String>,
@@ -4699,7 +6254,7 @@ fn run_hidden_bat_cmd(
     const CREATE_NO_WINDOW: u32 = 0x08000000;
 
     let mut cmd = Command::new("cmd.exe");
-    cmd.args(["/c", name]);
+    cmd.args(["/c", exec_target_str]);
     cmd.current_dir(parent);
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::piped());
@@ -4735,6 +6290,7 @@ fn run_hidden_bat_cmd(
 
             let (stdout, _) = detect_and_decode_text(&out_bytes);
             let (stderr, _) = detect_and_decode_text(&err_bytes);
+            let wait_ok = wait_res.is_ok();
             let exit_code = wait_res.ok().and_then(|s| s.code());
 
             if is_group_run_cancelled(run_id) {
@@ -4749,17 +6305,8 @@ fn run_hidden_bat_cmd(
                 );
             }
 
-            let success = exit_code == Some(0);
-            let error_message = if success {
-                None
-            } else {
-                Some(format!(
-                    "Exited with code {}",
-                    exit_code
-                        .map(|c| c.to_string())
-                        .unwrap_or_else(|| "unknown".to_string())
-                ))
-            };
+            let (success, error_message) =
+                evaluate_bat_execution_outcome(wait_ok, exit_code, &stdout, &stderr);
 
             BatGroupStepResult {
                 path: clean_path.to_string(),
@@ -4823,13 +6370,27 @@ pub fn execute_bat_group_step_cancellable(
     monitor_anchor: Option<(i32, i32)>,
     run_id: Option<&str>,
 ) -> BatGroupStepResult {
+    execute_bat_group_step_with_mode_cancellable(path, project_path, monitor_anchor, run_id, None, None)
+}
+
+/// Mode-aware sequential `.bat` step executor supporting Dev Mode temporary `setPath` wrappers.
+pub fn execute_bat_group_step_with_mode_cancellable(
+    path: &str,
+    project_path: Option<&str>,
+    monitor_anchor: Option<(i32, i32)>,
+    run_id: Option<&str>,
+    mode: Option<&str>,
+    java_home: Option<&str>,
+) -> BatGroupStepResult {
     let setting = crate::modules::app_config::load_user_setting();
-    execute_bat_group_step_with_setting_on_monitor_cancellable(
+    execute_bat_group_step_with_setting_on_monitor_and_mode_cancellable(
         path,
         project_path,
         &setting,
         monitor_anchor,
         run_id,
+        mode,
+        java_home,
     )
 }
 
@@ -4839,10 +6400,12 @@ pub fn execute_bat_group_step_with_setting(
     project_path: Option<&str>,
     setting: &crate::modules::app_config::UserSetting,
 ) -> BatGroupStepResult {
-    execute_bat_group_step_with_setting_on_monitor_cancellable(
+    execute_bat_group_step_with_setting_on_monitor_and_mode_cancellable(
         path,
         project_path,
         setting,
+        None,
+        None,
         None,
         None,
     )
@@ -4855,11 +6418,13 @@ pub fn execute_bat_group_step_with_setting_on_monitor(
     setting: &crate::modules::app_config::UserSetting,
     monitor_anchor: Option<(i32, i32)>,
 ) -> BatGroupStepResult {
-    execute_bat_group_step_with_setting_on_monitor_cancellable(
+    execute_bat_group_step_with_setting_on_monitor_and_mode_cancellable(
         path,
         project_path,
         setting,
         monitor_anchor,
+        None,
+        None,
         None,
     )
 }
@@ -4871,6 +6436,27 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
     setting: &crate::modules::app_config::UserSetting,
     monitor_anchor: Option<(i32, i32)>,
     run_id: Option<&str>,
+) -> BatGroupStepResult {
+    execute_bat_group_step_with_setting_on_monitor_and_mode_cancellable(
+        path,
+        project_path,
+        setting,
+        monitor_anchor,
+        run_id,
+        None,
+        None,
+    )
+}
+
+/// Core sequential `.bat` step executor with full Dev/Prod mode, Java Home, multi-monitor, and `run_id` cancellation support.
+pub fn execute_bat_group_step_with_setting_on_monitor_and_mode_cancellable(
+    path: &str,
+    project_path: Option<&str>,
+    setting: &crate::modules::app_config::UserSetting,
+    monitor_anchor: Option<(i32, i32)>,
+    run_id: Option<&str>,
+    mode: Option<&str>,
+    java_home: Option<&str>,
 ) -> BatGroupStepResult {
     let start = std::time::Instant::now();
     let clean_path = path.trim().trim_matches('"').replace('/', "\\");
@@ -4911,8 +6497,66 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
 
     let parent = p.parent().unwrap_or(p);
 
+    let dev_prep = if is_dev_mode(mode) {
+        let proj_str = project_path.map(str::trim).unwrap_or("");
+        if proj_str.is_empty() {
+            return BatGroupStepResult {
+                path: clean_path,
+                name,
+                success: false,
+                cancelled: false,
+                exit_code: None,
+                duration_ms: start.elapsed().as_millis() as u64,
+                stdout: String::new(),
+                stderr: String::new(),
+                error_message: Some("Please select a Dev project directory first.".to_string()),
+                screenshot_path: None,
+                screenshot_saved: false,
+                screenshot_error: None,
+            };
+        }
+        match prepare_dev_bat_wrapper(p, proj_str, java_home) {
+            Ok(prep) => Some(prep),
+            Err(err_msg) => {
+                return BatGroupStepResult {
+                    path: clean_path,
+                    name,
+                    success: false,
+                    cancelled: false,
+                    exit_code: None,
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    error_message: Some(err_msg),
+                    screenshot_path: None,
+                    screenshot_saved: false,
+                    screenshot_error: None,
+                };
+            }
+        }
+    } else {
+        None
+    };
+
+    let _dev_temp_guard = dev_prep.as_ref().map(|d| TempFilesGuard {
+        files: d.temp_files.clone(),
+    });
+    let exec_target_str = dev_prep
+        .as_ref()
+        .map(|d| format_display_windows_path(&d.wrapper_bat))
+        .unwrap_or_else(|| name.clone());
+
     if !setting.auto_save_image || cfg!(not(windows)) {
-        return run_hidden_bat_cmd(&clean_path, &name, parent, start, None, None, run_id);
+        return run_hidden_bat_cmd(
+            &clean_path,
+            &name,
+            &exec_target_str,
+            parent,
+            start,
+            None,
+            None,
+            run_id,
+        );
     }
 
     #[cfg(windows)]
@@ -4929,6 +6573,7 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
             return run_hidden_bat_cmd(
                 &clean_path,
                 &name,
+                &exec_target_str,
                 parent,
                 start,
                 Some(target_png_str),
@@ -4949,9 +6594,10 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
         let out_str = out_file.to_string_lossy().to_string();
         let meta_str = meta_file.to_string_lossy().to_string();
 
-        let script = build_powershell_group_step_script_on_monitor(
+        let script = build_powershell_group_step_script_on_monitor_with_exec(
             &parent_str,
             &name,
+            dev_prep.as_ref().map(|d| d.wrapper_bat.as_path()),
             setting,
             &target_png_str,
             &out_str,
@@ -4963,6 +6609,7 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
             return run_hidden_bat_cmd(
                 &clean_path,
                 &name,
+                &exec_target_str,
                 parent,
                 start,
                 Some(target_png_str),
@@ -5004,7 +6651,15 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
 
                 let meta = serde_json::from_str::<GroupPsMeta>(meta_raw.trim()).ok();
                 let fallback_exit = wait_res.ok().and_then(|s| s.code());
-                let exit_code = meta.as_ref().and_then(|m| m.exit_code).or(fallback_exit);
+                let completed_cleanly = meta
+                    .as_ref()
+                    .map(|m| m.completed.unwrap_or(true))
+                    .unwrap_or(false);
+                let exit_code = if completed_cleanly {
+                    meta.as_ref().and_then(|m| m.exit_code)
+                } else {
+                    fallback_exit.filter(|&c| c != 0)
+                };
 
                 if is_group_run_cancelled(run_id) {
                     return make_cancelled_step_result(
@@ -5018,17 +6673,8 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
                     );
                 }
 
-                let success = exit_code == Some(0);
-                let error_message = if success {
-                    None
-                } else {
-                    Some(format!(
-                        "Exited with code {}",
-                        exit_code
-                            .map(|c| c.to_string())
-                            .unwrap_or_else(|| "unknown".to_string())
-                    ))
-                };
+                let (success, error_message) =
+                    evaluate_bat_execution_outcome(completed_cleanly, exit_code, &stdout, "");
 
                 let file_non_empty = fs::metadata(&target_png)
                     .map(|m| m.len() > 0)
@@ -5079,6 +6725,7 @@ pub fn execute_bat_group_step_with_setting_on_monitor_cancellable(
                 run_hidden_bat_cmd(
                     &clean_path,
                     &name,
+                    &exec_target_str,
                     parent,
                     start,
                     Some(target_png_str),

@@ -176,6 +176,8 @@ function createTabState(projectPath = '') {
     projectPath: projectPath || '',
     projectPathKey: normalizeProjectPathKeyLocal(projectPath),
     buildDir: '',
+    runMode: 'prod',
+    devInfo: null,
     defaultTargetPath: '',
     customTargetPath: null,
     effectiveTargetPath: '',
@@ -185,6 +187,10 @@ function createTabState(projectPath = '') {
     selectedTarget: '',
     propertiesFile: null,
     dbInfo: null,
+    dbConnStatus: 'idle',
+    dbConnMessage: '',
+    dbConnDurationMs: null,
+    dbConnSeq: 0,
     groups: [],
     activeGroupId: null,
     buildStatus: 'READY',
@@ -218,6 +224,8 @@ function createTabState(projectPath = '') {
 function resetTabProjectState(tab) {
   if (!tab) return;
   tab.buildDir = '';
+  tab.runMode = 'prod';
+  tab.devInfo = null;
   tab.defaultTargetPath = '';
   tab.customTargetPath = null;
   tab.effectiveTargetPath = '';
@@ -227,6 +235,10 @@ function resetTabProjectState(tab) {
   tab.selectedTarget = '';
   tab.propertiesFile = null;
   tab.dbInfo = null;
+  tab.dbConnStatus = 'idle';
+  tab.dbConnMessage = '';
+  tab.dbConnDurationMs = null;
+  tab.dbConnSeq = (tab.dbConnSeq || 0) + 1;
   tab.groups = [];
   tab.activeGroupId = null;
   tab.batFolder = '';
@@ -497,6 +509,10 @@ function updateFooterDbUI(tab = getActiveTab()) {
   const dbBtnEl = document.getElementById('footer-db-btn');
   if (!dbValEl) return;
 
+  if (dbBtnEl) {
+    dbBtnEl.classList.remove('footer-db-ok', 'footer-db-err', 'footer-db-testing');
+  }
+
   const info = tab && tab.dbInfo ? tab.dbInfo : null;
   if (!info || !info.found) {
     dbValEl.textContent = 'N/A';
@@ -508,16 +524,109 @@ function updateFooterDbUI(tab = getActiveTab()) {
   }
 
   dbValEl.textContent = info.summary_label || 'Configured';
-  dbValEl.style.color = info.warning_message ? '#995500' : '#000000';
+
+  const connStatus = (tab && tab.dbConnStatus) || 'idle';
+  const connMsg = (tab && tab.dbConnMessage) || '';
+  const connMs = tab && typeof tab.dbConnDurationMs === 'number' ? tab.dbConnDurationMs : null;
+
+  if (dbBtnEl && connStatus === 'ok') {
+    dbBtnEl.classList.add('footer-db-ok');
+    dbValEl.style.color = '';
+  } else if (dbBtnEl && connStatus === 'failed') {
+    dbBtnEl.classList.add('footer-db-err');
+    dbValEl.style.color = '';
+  } else if (dbBtnEl && connStatus === 'testing') {
+    dbBtnEl.classList.add('footer-db-testing');
+    dbValEl.style.color = '';
+  } else {
+    dbValEl.style.color = info.warning_message ? '#995500' : '#000000';
+  }
+
   if (dbBtnEl) {
+    const connLine =
+      connStatus === 'ok'
+        ? `Connection: CONNECTED${connMs !== null ? ` (${connMs} ms)` : ''}${connMsg ? ` - ${connMsg}` : ''}`
+        : connStatus === 'failed'
+          ? `Connection: FAILED${connMs !== null ? ` (${connMs} ms)` : ''}${connMsg ? ` - ${connMsg}` : ''}`
+          : connStatus === 'testing'
+            ? 'Connection: Testing...'
+            : 'Connection: Not tested yet';
     const lines = [
       `DB Type: ${info.db_type || 'Unknown'}`,
       `Server: ${info.effective_server || info.host || 'N/A'}`,
       `Database: ${info.database || 'N/A'}`,
       `User: ${info.user || 'N/A'}`,
       `Config: ${info.properties_file || 'N/A'}`,
+      connLine,
     ];
     dbBtnEl.title = lines.join('\n');
+  }
+}
+
+async function autoTestDatabaseForTab(tab, expectedReqSeq = null) {
+  if (!tab || !tab.projectPath || !tab.dbInfo || !tab.dbInfo.found) {
+    if (tab) {
+      tab.dbConnStatus = 'idle';
+      tab.dbConnMessage = '';
+      tab.dbConnDurationMs = null;
+      if (tab.id === activeTabId) updateFooterDbUI(tab);
+    }
+    return null;
+  }
+
+  const mode = (tab.runMode || 'prod') === 'dev' ? 'dev' : 'prod';
+  if (mode !== 'dev' && !tab.selectedTarget) {
+    tab.dbConnStatus = 'idle';
+    tab.dbConnMessage = '';
+    tab.dbConnDurationMs = null;
+    if (tab.id === activeTabId) updateFooterDbUI(tab);
+    return null;
+  }
+
+  const projectPath = tab.projectPath;
+  const target = mode === 'dev' ? null : tab.selectedTarget;
+  const connSeq = (tab.dbConnSeq || 0) + 1;
+  tab.dbConnSeq = connSeq;
+  tab.dbConnStatus = 'testing';
+  tab.dbConnMessage = 'Testing database connection...';
+  tab.dbConnDurationMs = null;
+  if (tab.id === activeTabId) {
+    updateFooterDbUI(tab);
+  }
+
+  const isStillCurrent = () =>
+    (tab.dbConnSeq || 0) === connSeq &&
+    (tab.projectPath || '').trim().toLowerCase() === projectPath.trim().toLowerCase() &&
+    ((tab.runMode || 'prod') === 'dev' ? 'dev' : 'prod') === mode &&
+    (mode === 'dev' || tab.selectedTarget === target) &&
+    (expectedReqSeq === null || (tab.requestSeq || 0) === expectedReqSeq);
+
+  try {
+    const res = await invoke('test_database_connection', {
+      projectPath,
+      target,
+      mode,
+    });
+    if (!isStillCurrent()) return null;
+
+    tab.dbConnStatus = res && res.success ? 'ok' : 'failed';
+    tab.dbConnMessage =
+      (res && res.message) ||
+      (tab.dbConnStatus === 'ok' ? 'Connection succeeded.' : 'Connection failed.');
+    tab.dbConnDurationMs = res && typeof res.duration_ms === 'number' ? res.duration_ms : null;
+    if (tab.id === activeTabId) {
+      updateFooterDbUI(tab);
+    }
+    return res;
+  } catch (err) {
+    if (!isStillCurrent()) return null;
+    tab.dbConnStatus = 'failed';
+    tab.dbConnMessage = String(err || 'Connection test failed.');
+    tab.dbConnDurationMs = null;
+    if (tab.id === activeTabId) {
+      updateFooterDbUI(tab);
+    }
+    return null;
   }
 }
 
@@ -535,11 +644,19 @@ function syncUIToActiveTab() {
   updateHistoryDropdown(historyListCache, tab.projectPath);
   renderTargetPathUI(tab);
 
-  // 2. Target Dropdown, Show Config, Auto Config & Build Button
+  // 2. Target Dropdown, Mode, Show Config, Auto Config & Build Button
+  const modeSelect = document.getElementById('select-run-mode');
   const targetSelect = document.getElementById('select-ant-target');
   const showConfigBtn = document.getElementById('btn-show-config');
   const buildBtn = document.getElementById('btn-run-build');
+  const autoConfigBtn = document.getElementById('btn-auto-config');
+  const isDev = tab.runMode === 'dev';
   const hasTargets = !!(tab.projectPath && tab.targets && tab.targets.length > 0 && tab.selectedTarget);
+
+  if (modeSelect) {
+    modeSelect.value = isDev ? 'dev' : 'prod';
+    modeSelect.disabled = !!(tab.isBuilding || tab.isGroupRunning);
+  }
 
   if (targetSelect) {
     targetSelect.innerHTML = '';
@@ -551,7 +668,7 @@ function syncUIToActiveTab() {
     } else if (!tab.targets || tab.targets.length === 0) {
       const opt = document.createElement('option');
       opt.value = '';
-      opt.textContent = '(No targets found)';
+      opt.textContent = isDev ? '(Disabled in Dev mode)' : '(No targets found)';
       targetSelect.appendChild(opt);
     } else {
       tab.targets.forEach((tgt) => {
@@ -564,26 +681,44 @@ function syncUIToActiveTab() {
         targetSelect.appendChild(opt);
       });
     }
+    targetSelect.disabled = isDev || !!tab.isBuilding;
   }
   if (showConfigBtn) {
-    showConfigBtn.disabled = !hasTargets;
+    showConfigBtn.disabled = isDev || !hasTargets;
   }
   if (buildBtn) {
-    buildBtn.disabled = !hasTargets || tab.isBuilding;
+    buildBtn.disabled = isDev || !hasTargets || tab.isBuilding;
+  }
+  if (autoConfigBtn) {
+    autoConfigBtn.title = isDev
+      ? 'Check Java, Window Size and configure stcliblog4j.properties & propertie.location'
+      : 'Check Ant, Java, Window Size and configure build.xml & .properties';
   }
 
   const cancelBuildBtn = document.getElementById('btn-cancel-build');
   if (cancelBuildBtn) {
-    cancelBuildBtn.style.display = tab.isBuilding ? 'inline-flex' : 'none';
+    cancelBuildBtn.style.display = !isDev && tab.isBuilding ? 'inline-flex' : 'none';
     cancelBuildBtn.disabled = !tab.isBuilding || !!tab.isCancellingBuild;
     cancelBuildBtn.textContent = tab.isCancellingBuild ? 'Cancelling...' : 'Cancel Build';
+  }
+
+  const batLegendText = document.getElementById('bat-col-legend-text');
+  if (batLegendText) {
+    batLegendText.textContent = isDev
+      ? 'Batch Files (batch/batfiles - Dev)'
+      : 'Batch Files (target/batch/batfiles)';
   }
 
   // 3. Build Status Badge & CMD Drawer State
   const badgeStatus = document.getElementById('badge-build-status');
   if (badgeStatus) {
-    badgeStatus.textContent = tab.buildStatus || 'READY';
-    badgeStatus.className = `badge ${tab.buildStatusClass || 'badge-gray'}`;
+    if (isDev && (tab.buildStatus === 'READY' || !tab.buildStatus)) {
+      badgeStatus.textContent = 'DEV MODE';
+      badgeStatus.className = 'badge badge-blue';
+    } else {
+      badgeStatus.textContent = tab.buildStatus || 'READY';
+      badgeStatus.className = `badge ${tab.buildStatusClass || 'badge-gray'}`;
+    }
   }
 
   const openBuildBtn = document.getElementById('btn-open-build-dir');
@@ -917,6 +1052,44 @@ async function scanProjectForTab(tab, path) {
       tab.buildDir = cleanPath;
     }
 
+    let savedMode = 'prod';
+    try {
+      const rawMode = await invoke('get_project_run_mode', { projectPath: cleanPath });
+      if (tab.requestSeq !== reqSeq) return;
+      savedMode = rawMode === 'dev' ? 'dev' : 'prod';
+    } catch (_) {
+      savedMode = 'prod';
+    }
+    tab.runMode = savedMode;
+
+    if (res.build_xml_found && res.ant_targets.length > 0) {
+      tab.targets = res.ant_targets;
+      tab.defaultTarget = res.default_target || res.ant_targets[0];
+      let targetToSelect = tab.defaultTarget;
+      res.ant_targets.forEach((tgt) => {
+        if (res.default_target && tgt.toLowerCase() === res.default_target.toLowerCase()) {
+          targetToSelect = tgt;
+        }
+      });
+      tab.selectedTarget = targetToSelect;
+    } else {
+      tab.targets = [];
+      tab.defaultTarget = '';
+      tab.selectedTarget = '';
+    }
+
+    if (tab.runMode === 'dev') {
+      await inspectDevProjectForTab(tab, cleanPath, reqSeq);
+      if (tab.requestSeq !== reqSeq) return;
+      tab.buildStatus = 'DEV MODE';
+      tab.buildStatusClass = 'badge-blue';
+      setTabFooterStatus(tab, 'Dev Ready');
+      if (tab.id === activeTabId) {
+        syncUIToActiveTab();
+      }
+      return;
+    }
+
     if (!res.build_xml_found || res.ant_targets.length === 0) {
       const savedBuildDir = tab.buildDir;
       resetTabProjectState(tab);
@@ -934,17 +1107,6 @@ async function scanProjectForTab(tab, path) {
       }
       return;
     }
-
-    tab.targets = res.ant_targets;
-    tab.defaultTarget = res.default_target || res.ant_targets[0];
-
-    let targetToSelect = tab.defaultTarget;
-    res.ant_targets.forEach((tgt) => {
-      if (res.default_target && tgt.toLowerCase() === res.default_target.toLowerCase()) {
-        targetToSelect = tgt;
-      }
-    });
-    tab.selectedTarget = targetToSelect;
 
     try {
       const savedCustomTarget = await invoke('get_project_target_path', { projectPath: cleanPath });
@@ -1013,13 +1175,110 @@ function pruneTabBatSelections(tab) {
   }
 }
 
+function renderDevPathsUI(tab = getActiveTab()) {
+  const panel = document.getElementById('dev-paths-panel');
+  if (!panel) return;
+
+  const isDev = !!(tab && tab.runMode === 'dev');
+  if (!isDev) {
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = 'block';
+
+  const info = (tab && tab.devInfo) || null;
+  const setField = (valId, badgeId, btnId, pathVal, statusText, badgeClass) => {
+    const valEl = document.getElementById(valId);
+    const badgeEl = document.getElementById(badgeId);
+    const btnEl = document.getElementById(btnId);
+    if (valEl) {
+      if (valEl.tagName === 'INPUT' || valEl.tagName === 'TEXTAREA') {
+        valEl.value = pathVal || '';
+      } else {
+        valEl.textContent = pathVal || '(Not found)';
+      }
+      valEl.title = pathVal || 'Not found in Dev project';
+    }
+    if (badgeEl) {
+      badgeEl.textContent = statusText;
+      badgeEl.className = `badge ${badgeClass}`;
+    }
+    if (btnEl) {
+      btnEl.disabled = !pathVal;
+      btnEl.dataset.filePath = pathVal || '';
+    }
+  };
+
+  if (!tab || !tab.projectPath || !info) {
+    setField('dev-path-log4j', 'badge-dev-log4j', 'btn-open-dev-log4j', '', 'N/A', 'badge-gray');
+    setField('dev-path-db', 'badge-dev-db', 'btn-open-dev-db', '', 'N/A', 'badge-gray');
+    setField('dev-path-proploc', 'badge-dev-proploc', 'btn-open-dev-proploc', '', 'N/A', 'badge-gray');
+    setField('dev-path-setbat', 'badge-dev-setbat', 'btn-open-dev-setbat', '', 'N/A', 'badge-gray');
+    return;
+  }
+
+  setField(
+    'dev-path-log4j',
+    'badge-dev-log4j',
+    'btn-open-dev-log4j',
+    info.log4j_file,
+    !info.log4j_file ? 'MISSING' : info.log4j_needs_fix ? 'NEEDS FIX' : 'OK',
+    !info.log4j_file ? 'badge-red' : info.log4j_needs_fix ? 'badge-yellow' : 'badge-green'
+  );
+  setField(
+    'dev-path-db',
+    'badge-dev-db',
+    'btn-open-dev-db',
+    info.database_properties_file,
+    info.database_properties_file ? 'FOUND' : 'MISSING',
+    info.database_properties_file ? 'badge-green' : 'badge-red'
+  );
+  setField(
+    'dev-path-proploc',
+    'badge-dev-proploc',
+    'btn-open-dev-proploc',
+    info.propertie_location_file,
+    !info.propertie_location_file
+      ? 'N/A'
+      : info.propertie_location_needs_fix
+        ? 'NEEDS FIX'
+        : 'OK',
+    !info.propertie_location_file
+      ? 'badge-gray'
+      : info.propertie_location_needs_fix
+        ? 'badge-yellow'
+        : 'badge-green'
+  );
+  setField(
+    'dev-path-setbat',
+    'badge-dev-setbat',
+    'btn-open-dev-setbat',
+    info.set_batch_path_file,
+    info.set_batch_path_file ? 'FOUND' : 'N/A',
+    info.set_batch_path_file ? 'badge-green' : 'badge-gray'
+  );
+}
+
 function renderTargetPathUI(tab = getActiveTab()) {
+  const toolbarBox = document.getElementById('project-toolbar-box');
+  const targetRow = document.getElementById('target-path-row');
   const inputTargetDir = document.getElementById('target-build-path-input');
   const btnBrowseTarget = document.getElementById('btn-browse-target-path');
   const btnResetTarget = document.getElementById('btn-reset-target-path');
   const badgeStatus = document.getElementById('badge-target-path-status');
   const warnBar = document.getElementById('target-path-warning-bar');
   const warnText = document.getElementById('target-path-warning-text');
+
+  if (tab && tab.runMode === 'dev') {
+    if (toolbarBox) toolbarBox.classList.add('is-dev-mode');
+    if (targetRow) targetRow.style.display = 'none';
+    if (warnBar) warnBar.style.display = 'none';
+    renderDevPathsUI(tab);
+    return;
+  }
+  if (toolbarBox) toolbarBox.classList.remove('is-dev-mode');
+  if (targetRow) targetRow.style.display = 'grid';
+  renderDevPathsUI(tab);
 
   const hasProject = !!(tab && tab.projectPath && tab.projectPath.trim() !== '');
   const isBuilding = !!(tab && tab.isBuilding);
@@ -1263,36 +1522,196 @@ function closeTargetPathWarningModal() {
   if (el) el.style.display = 'none';
 }
 
-async function refreshDatabaseInfoForTab(tab, expectedSeq = null) {
-  if (!tab || !tab.projectPath || !tab.selectedTarget) {
+async function refreshDatabaseInfoForTab(tab, expectedSeq = null, autoTest = false) {
+  const mode = (tab && tab.runMode) || 'prod';
+  if (!tab || !tab.projectPath || (mode !== 'dev' && !tab.selectedTarget)) {
     if (tab) {
       tab.dbInfo = null;
+      tab.dbConnStatus = 'idle';
+      tab.dbConnMessage = '';
+      tab.dbConnDurationMs = null;
+      tab.dbConnSeq = (tab.dbConnSeq || 0) + 1;
       if (tab.id === activeTabId) updateFooterDbUI(tab);
     }
     return null;
   }
 
   const projectPath = tab.projectPath;
-  const target = tab.selectedTarget;
+  const target = tab.selectedTarget || null;
   const reqSeq = expectedSeq !== null ? expectedSeq : tab.requestSeq || 0;
 
   try {
-    const dbInfo = await invoke('inspect_database_config', { projectPath, target });
+    const dbInfo = await invoke('inspect_database_config', { projectPath, target, mode });
     if (
       (tab.requestSeq || 0) !== reqSeq ||
       (tab.projectPath || '').trim().toLowerCase() !== projectPath.trim().toLowerCase() ||
-      tab.selectedTarget !== target
+      (mode !== 'dev' && tab.selectedTarget !== target) ||
+      (tab.runMode || 'prod') !== mode
     ) {
       return null;
     }
     tab.dbInfo = dbInfo;
+    if (!dbInfo || !dbInfo.found) {
+      tab.dbConnStatus = 'idle';
+      tab.dbConnMessage = '';
+      tab.dbConnDurationMs = null;
+      tab.dbConnSeq = (tab.dbConnSeq || 0) + 1;
+    }
     if (tab.id === activeTabId) {
       updateFooterDbUI(tab);
+    }
+    if (autoTest && dbInfo && dbInfo.found) {
+      void autoTestDatabaseForTab(tab, reqSeq);
     }
     return dbInfo;
   } catch (err) {
     console.error('Inspect database config failed:', err);
     return null;
+  }
+}
+
+async function inspectDevProjectForTab(tab, projectPath, expectedSeq = null) {
+  if (!tab || !projectPath) return null;
+
+  const reqSeq = expectedSeq !== null ? expectedSeq : (tab.requestSeq || 0) + 1;
+  if (expectedSeq === null) {
+    tab.requestSeq = reqSeq;
+  }
+
+  try {
+    const [devInfo, dbInfo, groups] = await Promise.all([
+      invoke('inspect_dev_project', { projectPath }),
+      invoke('inspect_database_config', { projectPath, target: null, mode: 'dev' }).catch(() => null),
+      invoke('get_project_groups', { projectPath }).catch(() => tab.groups || []),
+    ]);
+    if (
+      tab.requestSeq !== reqSeq ||
+      (tab.projectPath || '').trim().toLowerCase() !== projectPath.trim().toLowerCase() ||
+      tab.runMode !== 'dev'
+    ) {
+      return null;
+    }
+
+    tab.devInfo = devInfo;
+    tab.propertiesFile = (devInfo && devInfo.log4j_file) || null;
+    tab.dbInfo = dbInfo;
+    tab.dbConnStatus = 'idle';
+    tab.dbConnMessage = '';
+    tab.dbConnDurationMs = null;
+    tab.dbConnSeq = (tab.dbConnSeq || 0) + 1;
+    tab.groups = Array.isArray(groups) ? groups : [];
+    if (tab.activeGroupId && !tab.groups.some((g) => g.id === tab.activeGroupId)) {
+      tab.activeGroupId = null;
+    }
+    tab.batFolder = (devInfo && devInfo.bat_folder) || '';
+    tab.batchLogName = (devInfo && devInfo.batch_log_name) || null;
+    tab.appLogName = (devInfo && devInfo.app_log_name) || null;
+    tab.logFile = (devInfo && devInfo.log_file_path) || null;
+    tab.logFolder = (devInfo && devInfo.log_folder_path) || null;
+    tab.batFiles = (devInfo && devInfo.bat_files) || [];
+
+    pruneTabBatSelections(tab);
+
+    if (tab.selectedBatPath) {
+      const existing = tab.batFiles.find(
+        (f) => f.path.toLowerCase() === tab.selectedBatPath.toLowerCase()
+      );
+      if (existing) {
+        await loadBatFileContentForTab(tab, existing);
+        if (tab.requestSeq !== reqSeq) return devInfo;
+      }
+    }
+
+    if (tab.id === activeTabId && tab.requestSeq === reqSeq) {
+      const inputBatFolder = document.getElementById('input-bat-folder');
+      const btnOpenBat = document.getElementById('btn-open-bat-dir');
+      const btnShowConfig = document.getElementById('btn-show-config');
+      if (inputBatFolder) {
+        inputBatFolder.value = tab.batFolder;
+        inputBatFolder.dataset.tabId = tab.id;
+        inputBatFolder.title = tab.batFolder
+          ? `Dev Bat Dir: ${tab.batFolder}\nlog4j: ${(devInfo && devInfo.log4j_file) || 'N/A'}`
+          : '';
+      }
+      if (btnOpenBat) {
+        btnOpenBat.disabled = !tab.batFolder;
+      }
+      if (btnShowConfig) {
+        btnShowConfig.disabled = true;
+      }
+      renderDevPathsUI(tab);
+      updateFooterDbUI(tab);
+      updateLogButtonsUI(tab);
+      renderGroupsBar(tab);
+      applyBatFilterAndRender(tab);
+      renderBatPreview(tab);
+    }
+
+    if (dbInfo && dbInfo.found) {
+      void autoTestDatabaseForTab(tab, reqSeq);
+    }
+
+    return devInfo;
+  } catch (err) {
+    console.error('Inspect dev project failed:', err);
+    return null;
+  }
+}
+
+async function switchRunModeForActiveTab(nextMode) {
+  const tab = getActiveTab();
+  if (!tab) return;
+  if (tab.isBuilding || tab.isGroupRunning) {
+    showAlert('Busy', 'Cannot switch mode while a Build or Run All operation is running.', '[!]');
+    syncUIToActiveTab();
+    return;
+  }
+
+  const normalized = nextMode === 'dev' ? 'dev' : 'prod';
+  if (!tab.projectPath) {
+    tab.runMode = normalized;
+    tab.buildStatus = normalized === 'dev' ? 'DEV MODE' : 'READY';
+    tab.buildStatusClass = normalized === 'dev' ? 'badge-blue' : 'badge-gray';
+    syncUIToActiveTab();
+    return;
+  }
+
+  try {
+    const saved = await invoke('set_project_run_mode', {
+      projectPath: tab.projectPath,
+      mode: normalized,
+    });
+    tab.runMode = saved === 'dev' ? 'dev' : 'prod';
+  } catch (err) {
+    showAlert('Mode Switch Error', escapeHtml(String(err)), '[X]');
+    syncUIToActiveTab();
+    return;
+  }
+
+  tab.batExecStatus = {};
+  tab.batExecMeta = {};
+  tab.dbConnStatus = 'idle';
+  tab.dbConnMessage = '';
+  tab.dbConnDurationMs = null;
+  tab.dbConnSeq = (tab.dbConnSeq || 0) + 1;
+  tab.selectedBatPath = '';
+  tab.selectedBatName = '';
+  tab.selectedBatContent = '';
+  tab.selectedBatPaths = [];
+  tab.lastSelectedBatIndex = -1;
+
+  if (tab.runMode === 'dev') {
+    tab.buildStatus = 'DEV MODE';
+    tab.buildStatusClass = 'badge-blue';
+    await inspectDevProjectForTab(tab, tab.projectPath);
+    setTabFooterStatus(tab, 'Dev Mode', formatCurrentDateTime(), 'ok');
+    if (tab.id === activeTabId) {
+      syncUIToActiveTab();
+    }
+  } else {
+    tab.buildStatus = 'READY';
+    tab.buildStatusClass = 'badge-gray';
+    await scanProjectForTab(tab, tab.projectPath);
   }
 }
 
@@ -1330,6 +1749,10 @@ async function inspectTargetBatFilesForTab(tab, projectPath, target, expectedSeq
       tab.effectiveTargetPath = inspection.effective_target_path;
     }
     tab.dbInfo = dbInfo;
+    tab.dbConnStatus = 'idle';
+    tab.dbConnMessage = '';
+    tab.dbConnDurationMs = null;
+    tab.dbConnSeq = (tab.dbConnSeq || 0) + 1;
     tab.groups = Array.isArray(groups) ? groups : [];
     if (tab.activeGroupId && !tab.groups.some((g) => g.id === tab.activeGroupId)) {
       tab.activeGroupId = null;
@@ -1375,6 +1798,10 @@ async function inspectTargetBatFilesForTab(tab, projectPath, target, expectedSeq
       renderGroupsBar(tab);
       applyBatFilterAndRender(tab);
       renderBatPreview(tab);
+    }
+
+    if (dbInfo && dbInfo.found) {
+      void autoTestDatabaseForTab(tab, reqSeq);
     }
   } catch (err) {
     console.error('Inspect bat files failed:', err);
@@ -2644,10 +3071,12 @@ function renderBatFilesTable(files, totalCount, tab) {
     } else if (execStatus === 'failed') {
       tr.classList.add('bat-status-failed');
       statusTagHtml = '<span class="bat-status-tag bat-tag-failed">FAIL</span>';
+      const errDetail =
+        execMeta && execMeta.error_message ? ` | ${execMeta.error_message}` : '';
       statusNote =
-        execMeta && execMeta.exit_code !== null && execMeta.exit_code !== undefined
+        (execMeta && execMeta.exit_code !== null && execMeta.exit_code !== undefined
           ? ` | Last status: FAILED (Exit ${execMeta.exit_code})`
-          : ' | Last status: FAILED';
+          : ' | Last status: FAILED') + errDetail;
     } else if (execStatus === 'pending') {
       tr.classList.add('bat-status-pending');
       statusTagHtml = '<span class="bat-status-tag bat-tag-pending">WAIT</span>';
@@ -2792,6 +3221,8 @@ async function runBatScript(path) {
       tabId: tab ? tab.id : null,
       path,
       projectPath: tab && tab.projectPath ? tab.projectPath : null,
+      mode: (tab && tab.runMode) || 'prod',
+      javaHome: selectedJavaHome || (envData && envData.java_home) || null,
     });
     if (res && res.screenshot_error) {
       showAlert(
@@ -3116,6 +3547,8 @@ async function runBatGroupSequential(tab, filesInOrder, groupMeta = null) {
           path: file.path,
           projectPath: tab.projectPath || null,
           runId: activeGroupRunId,
+          mode: tab.runMode || 'prod',
+          javaHome: selectedJavaHome || (envData && envData.java_home) || null,
         });
         groupRunSteps[i].duration_ms = stepRes.duration_ms;
         groupRunSteps[i].exit_code = stepRes.exit_code;
@@ -3332,7 +3765,7 @@ async function executeBuildForActiveTab() {
         }
       }
 
-      await refreshDatabaseInfoForTab(tab, buildSeq);
+      await refreshDatabaseInfoForTab(tab, buildSeq, true);
     }
 
     if (res.success) {
@@ -3744,7 +4177,28 @@ async function refreshAutoConfigChecks() {
   const applyBtn = document.getElementById('modal-btn-apply-autoconfig');
 
   const tab = getActiveTab();
-  const hasTarget = !!(tab && tab.projectPath && tab.selectedTarget);
+  const isDev = !!(tab && tab.runMode === 'dev');
+  const hasTarget = !!(tab && tab.projectPath && (isDev || (tab.selectedTarget && tab.targets && tab.targets.length > 0)));
+  const antRow = document.getElementById('autoconfig-row-ant');
+  const fixAntBtn = document.getElementById('autoconfig-btn-fix-ant');
+  const rowTgtPkg = document.getElementById('autoconfig-row-target-pkg');
+  const rowTgtDir = document.getElementById('autoconfig-row-target-dir');
+  const rowPropFile = document.getElementById('autoconfig-row-prop-file');
+  const rowDevLog4j = document.getElementById('autoconfig-row-dev-log4j');
+  const rowDevPropLoc = document.getElementById('autoconfig-row-dev-proploc');
+  const rowDevDb = document.getElementById('autoconfig-row-dev-db');
+  const devLog4jEl = document.getElementById('autoconfig-dev-log4j');
+  const devPropLocEl = document.getElementById('autoconfig-dev-proploc');
+  const devDbEl = document.getElementById('autoconfig-dev-db');
+
+  if (rowTgtPkg) rowTgtPkg.style.display = isDev ? 'none' : '';
+  if (rowTgtDir) rowTgtDir.style.display = isDev ? 'none' : '';
+  if (rowPropFile) rowPropFile.style.display = isDev ? 'none' : '';
+  if (rowDevLog4j) rowDevLog4j.style.display = isDev ? '' : 'none';
+  if (rowDevPropLoc) rowDevPropLoc.style.display = isDev ? '' : 'none';
+  if (rowDevDb) rowDevDb.style.display = isDev ? '' : 'none';
+  if (fixAntBtn) fixAntBtn.disabled = isDev;
+  if (antRow) antRow.style.opacity = isDev ? '0.65' : '1';
 
   if (projEl) {
     projEl.textContent = (tab && tab.projectPath) || '(No project selected)';
@@ -3761,18 +4215,24 @@ async function refreshAutoConfigChecks() {
   }
   if (javaHomeEl) javaHomeEl.textContent = 'Checking...';
   if (propEl) propEl.textContent = 'Checking...';
-  if (summaryEl) summaryEl.textContent = 'Checking Ant, Java, and Window Size settings...';
+  if (summaryEl) {
+    summaryEl.textContent = isDev
+      ? 'Checking Java, Window Size, and Dev config files...'
+      : 'Checking Ant, Java, and Window Size settings...';
+  }
 
   try {
     const envPromise = invoke('check_system_environment');
     const settingPromise = invoke('get_user_setting');
-    const inspectPromise = hasTarget
+    const inspectPromise = !isDev && tab && tab.projectPath && tab.selectedTarget
       ? invoke('inspect_build_target', {
           projectPath: tab.projectPath,
           target: tab.selectedTarget,
           customTargetPath: tab.customTargetPath || null,
         })
-      : Promise.resolve(null);
+      : isDev && tab && tab.projectPath
+        ? invoke('inspect_dev_project', { projectPath: tab.projectPath })
+        : Promise.resolve(null);
 
     const [env, setting, inspection] = await Promise.all([
       envPromise,
@@ -3788,22 +4248,40 @@ async function refreshAutoConfigChecks() {
       updateFooterConfigVal();
     }
     if (tab && inspection) {
-      tab.propertiesFile = inspection.properties_file || null;
-      tab.batchLogName = inspection.batch_log_name || null;
-      tab.appLogName = inspection.app_log_name || null;
-      if (tab.id === activeTabId) {
-        updateLogButtonsUI(tab);
+      if (isDev) {
+        tab.devInfo = inspection;
+        tab.propertiesFile = inspection.log4j_file || null;
+        tab.batchLogName = inspection.batch_log_name || null;
+        tab.appLogName = inspection.app_log_name || null;
+        if (tab.id === activeTabId) {
+          renderDevPathsUI(tab);
+          updateLogButtonsUI(tab);
+        }
+      } else {
+        tab.propertiesFile = inspection.properties_file || null;
+        tab.batchLogName = inspection.batch_log_name || null;
+        tab.appLogName = inspection.app_log_name || null;
+        if (tab.id === activeTabId) {
+          updateLogButtonsUI(tab);
+        }
       }
     }
 
     // Check 1: Ant
-    const antOk = !!(env && env.ant_installed) || !!selectedAntPath;
+    const antOk = isDev ? true : !!(env && env.ant_installed) || !!selectedAntPath;
     if (antBadge) {
-      antBadge.textContent = antOk ? 'OK' : 'MISSING';
-      antBadge.className = `badge ${antOk ? 'badge-green' : 'badge-red'}`;
+      if (isDev) {
+        antBadge.textContent = 'N/A (DEV)';
+        antBadge.className = 'badge badge-gray';
+      } else {
+        antBadge.textContent = antOk ? 'OK' : 'MISSING';
+        antBadge.className = `badge ${antOk ? 'badge-green' : 'badge-red'}`;
+      }
     }
     if (antDetail) {
-      if (env && env.ant_installed) {
+      if (isDev) {
+        antDetail.textContent = 'Not required in Dev mode (no Ant build).';
+      } else if (env && env.ant_installed) {
         const ver = (env.ant_version || '')
           .split('\n')[0]
           .replace('Apache Ant(TM) version ', '')
@@ -3859,12 +4337,54 @@ async function refreshAutoConfigChecks() {
       propEl.title = propEl.textContent;
     }
 
+    if (isDev) {
+      const devInsp = inspection || (tab && tab.devInfo) || null;
+      if (devLog4jEl) {
+        const lp = (devInsp && devInsp.log4j_file) || '(Not found)';
+        devLog4jEl.textContent =
+          devInsp && devInsp.log4j_file
+            ? `${lp} [${devInsp.log4j_needs_fix ? 'Needs / fix' : 'OK'}]`
+            : lp;
+        devLog4jEl.title = lp;
+      }
+      if (devPropLocEl) {
+        const pl = (devInsp && devInsp.propertie_location_file) || '(Not found)';
+        devPropLocEl.textContent =
+          devInsp && devInsp.propertie_location_file
+            ? `${pl} [${devInsp.propertie_location_needs_fix ? 'Needs fix' : 'OK'}]`
+            : pl;
+        devPropLocEl.title = pl;
+      }
+      if (devDbEl) {
+        const dp = (devInsp && devInsp.database_properties_file) || '(Not found)';
+        devDbEl.textContent = dp;
+        devDbEl.title = dp;
+      }
+    }
+
     if (applyBtn) {
-      applyBtn.disabled = !hasTarget;
+      applyBtn.disabled = isDev ? !(tab && tab.projectPath) : !hasTarget;
     }
 
     if (summaryEl) {
-      if (!hasTarget) {
+      if (isDev) {
+        if (!tab || !tab.projectPath) {
+          summaryEl.style.display = 'block';
+          summaryEl.textContent = 'Select a Dev project directory first before applying Auto Config.';
+        } else {
+          const notes = [];
+          if (!javaOk) notes.push('Warning: Java (JDK) not configured.');
+          if (!winOk) notes.push('Warning: Invalid window size.');
+          const devInsp = inspection || tab.devInfo;
+          if (devInsp && (devInsp.log4j_needs_fix || devInsp.propertie_location_needs_fix)) {
+            notes.push(
+              'Click "Apply Auto Config" to rewrite stcliblog4j.properties log paths (with /) and propertie.location for this project.'
+            );
+          }
+          summaryEl.style.display = notes.length > 0 ? 'block' : 'none';
+          summaryEl.textContent = notes.join('\n');
+        }
+      } else if (!hasTarget) {
         summaryEl.style.display = 'block';
         summaryEl.textContent =
           'Select a project directory and target package first before applying Auto Config.';
@@ -4122,7 +4642,25 @@ function setupUIEvents() {
     }
   });
 
-  // 4. Target selection change
+  // 4. Mode & Target selection change
+  document.getElementById('select-run-mode').addEventListener('change', async (e) => {
+    await switchRunModeForActiveTab(e.target.value);
+  });
+
+  ['btn-open-dev-log4j', 'btn-open-dev-db', 'btn-open-dev-proploc', 'btn-open-dev-setbat'].forEach(
+    (btnId) => {
+      const btn = document.getElementById(btnId);
+      if (btn) {
+        btn.addEventListener('click', async () => {
+          const filePath = btn.dataset.filePath;
+          if (filePath) {
+            await openBatInTextEditor(filePath);
+          }
+        });
+      }
+    }
+  );
+
   document.getElementById('select-ant-target').addEventListener('change', async (e) => {
     const tab = getActiveTab();
     if (!tab) return;
@@ -4184,6 +4722,7 @@ function setupUIEvents() {
         target: tab.selectedTarget || null,
         fileName: fileName,
         customTargetPath: tab.customTargetPath || null,
+        mode: tab.runMode || 'prod',
       });
     } catch (err) {
       const formatted = escapeHtml(String(err)).replace(/\n/g, '<br>');
@@ -4387,6 +4926,7 @@ function setupUIEvents() {
         batchLogName: tab.batchLogName || null,
         appLogName: tab.appLogName || null,
         customTargetPath: tab.customTargetPath || null,
+        mode: tab.runMode || 'prod',
       });
       const clearedCount = (clearRes && clearRes.cleared_files && clearRes.cleared_files.length) || 0;
       const failedList = (clearRes && clearRes.failed_files) || [];
@@ -4427,11 +4967,13 @@ function setupUIEvents() {
     if (msgEl) {
       const targetNote = tab.logFolder
         ? escapeHtml(tab.logFolder)
-        : tab.effectiveTargetPath
-          ? `${escapeHtml(tab.effectiveTargetPath)}\\log`
-          : tab.projectPath
-            ? `${escapeHtml(tab.projectPath)}\\target\\log`
-            : '(No project selected)';
+        : tab.runMode === 'dev' && tab.projectPath
+          ? `${escapeHtml(tab.projectPath)}\\log`
+          : tab.effectiveTargetPath
+            ? `${escapeHtml(tab.effectiveTargetPath)}\\log`
+            : tab.projectPath
+              ? `${escapeHtml(tab.projectPath)}\\target\\log`
+              : '(No project selected)';
       msgEl.innerHTML =
         `Clear all displayed CMD logs and truncate all <b>.log</b> files inside:<br>` +
         `<span class="text-mono">${targetNote}</span><br><br>` +
@@ -4489,8 +5031,9 @@ function setupUIEvents() {
     const openPropBtn = document.getElementById('modal-btn-open-db-prop');
 
     const hasConfig = !!(info && info.found);
+    const isDev = !!(tab && tab.runMode === 'dev');
     if (statusEl) {
-      if (!tab || !tab.projectPath || !tab.selectedTarget) {
+      if (!tab || !tab.projectPath || (!isDev && !tab.selectedTarget)) {
         statusEl.innerHTML = '<span class="badge badge-gray">NO PROJECT SELECTED</span>';
       } else if (hasConfig) {
         statusEl.innerHTML = `<span class="badge badge-green">CONFIGURED (${escapeHtml(info.db_type || 'DB')})</span>`;
@@ -4545,7 +5088,7 @@ function setupUIEvents() {
     }
 
     if (testBtn) {
-      testBtn.disabled = !(tab && tab.projectPath && tab.selectedTarget && hasConfig);
+      testBtn.disabled = !(tab && tab.projectPath && (tab.runMode === 'dev' || tab.selectedTarget) && hasConfig);
     }
     if (openPropBtn) {
       openPropBtn.disabled = !(info && info.properties_file);
@@ -4557,13 +5100,24 @@ function setupUIEvents() {
     dbPasswordVisible = false;
     const resultEl = document.getElementById('modal-db-test-result');
     if (clearResult && resultEl) {
-      resultEl.style.display = 'none';
-      resultEl.innerHTML = '';
+      if (tab && (tab.dbConnStatus === 'ok' || tab.dbConnStatus === 'failed')) {
+        const badge =
+          tab.dbConnStatus === 'ok'
+            ? '<span class="badge badge-green">CONNECTED</span>'
+            : '<span class="badge badge-red">FAILED</span>';
+        const durText =
+          typeof tab.dbConnDurationMs === 'number' ? ` (${tab.dbConnDurationMs} ms)` : '';
+        resultEl.style.display = 'block';
+        resultEl.innerHTML = `${badge} Auto-check${durText}: ${escapeHtml(tab.dbConnMessage || '')}`;
+      } else {
+        resultEl.style.display = 'none';
+        resultEl.innerHTML = '';
+      }
     }
 
     renderDatabaseModal(tab ? tab.dbInfo : null, tab);
-    if (tab && tab.projectPath && tab.selectedTarget) {
-      const freshInfo = await refreshDatabaseInfoForTab(tab);
+    if (tab && tab.projectPath && (tab.runMode === 'dev' || tab.selectedTarget)) {
+      const freshInfo = await refreshDatabaseInfoForTab(tab, null, false);
       if (freshInfo) {
         renderDatabaseModal(freshInfo, tab);
       }
@@ -4605,10 +5159,19 @@ function setupUIEvents() {
 
   document.getElementById('modal-btn-test-db').addEventListener('click', async (e) => {
     const tab = getActiveTab();
-    if (!tab || !tab.projectPath || !tab.selectedTarget) return;
+    if (!tab || !tab.projectPath || (tab.runMode !== 'dev' && !tab.selectedTarget)) return;
 
     const btn = e.currentTarget;
     const resultEl = document.getElementById('modal-db-test-result');
+    const connSeq = (tab.dbConnSeq || 0) + 1;
+    tab.dbConnSeq = connSeq;
+    tab.dbConnStatus = 'testing';
+    tab.dbConnMessage = 'Testing database connection...';
+    tab.dbConnDurationMs = null;
+    if (tab.id === activeTabId) {
+      updateFooterDbUI(tab);
+    }
+
     try {
       btn.disabled = true;
       btn.textContent = 'Testing...';
@@ -4617,15 +5180,27 @@ function setupUIEvents() {
         resultEl.innerHTML = '<span class="badge badge-yellow">TESTING...</span> Connecting to database...';
       }
 
-      const freshInfo = await refreshDatabaseInfoForTab(tab);
+      const freshInfo = await refreshDatabaseInfoForTab(tab, null, false);
       if (freshInfo) {
         renderDatabaseModal(freshInfo, tab);
       }
 
       const res = await invoke('test_database_connection', {
         projectPath: tab.projectPath,
-        target: tab.selectedTarget,
+        target: tab.selectedTarget || null,
+        mode: tab.runMode || 'prod',
       });
+
+      if ((tab.dbConnSeq || 0) === connSeq) {
+        tab.dbConnStatus = res && res.success ? 'ok' : 'failed';
+        tab.dbConnMessage =
+          (res && res.message) ||
+          (tab.dbConnStatus === 'ok' ? 'Connection succeeded.' : 'Connection failed.');
+        tab.dbConnDurationMs = res && typeof res.duration_ms === 'number' ? res.duration_ms : null;
+        if (tab.id === activeTabId) {
+          updateFooterDbUI(tab);
+        }
+      }
 
       if (resultEl) {
         const badge = res.success
@@ -4641,6 +5216,14 @@ function setupUIEvents() {
           `<br>${escapeHtml(res.message || '')}`;
       }
     } catch (err) {
+      if ((tab.dbConnSeq || 0) === connSeq) {
+        tab.dbConnStatus = 'failed';
+        tab.dbConnMessage = String(err || 'Connection test failed.');
+        tab.dbConnDurationMs = null;
+        if (tab.id === activeTabId) {
+          updateFooterDbUI(tab);
+        }
+      }
       if (resultEl) {
         resultEl.style.display = 'block';
         resultEl.innerHTML = `<span class="badge badge-red">ERROR</span> ${escapeHtml(String(err))}`;
@@ -4813,8 +5396,15 @@ function setupUIEvents() {
 
   document.getElementById('modal-btn-apply-autoconfig').addEventListener('click', async (e) => {
     const tab = getActiveTab();
-    if (!tab || !tab.projectPath || !tab.selectedTarget) {
-      showAlert('Auto Config Error', 'Please select a project and target package first.', '[!]');
+    const isDev = !!(tab && tab.runMode === 'dev');
+    if (!tab || !tab.projectPath || (!isDev && !tab.selectedTarget)) {
+      showAlert(
+        'Auto Config Error',
+        isDev
+          ? 'Please select a Dev project directory first.'
+          : 'Please select a project and target package first.',
+        '[!]'
+      );
       return;
     }
 
@@ -4824,17 +5414,26 @@ function setupUIEvents() {
       btn.textContent = 'Applying...';
 
       const jh = selectedJavaHome || (envData && envData.java_home) || null;
-      const res = await invoke('run_auto_config', {
-        projectPath: tab.projectPath,
-        target: tab.selectedTarget,
-        javaHome: jh,
-        customTargetPath: tab.customTargetPath || null,
-      });
+      let res;
+      if (isDev) {
+        res = await invoke('run_dev_auto_config', {
+          projectPath: tab.projectPath,
+          javaHome: jh,
+        });
+        await inspectDevProjectForTab(tab, tab.projectPath);
+      } else {
+        res = await invoke('run_auto_config', {
+          projectPath: tab.projectPath,
+          target: tab.selectedTarget,
+          javaHome: jh,
+          customTargetPath: tab.customTargetPath || null,
+        });
 
-      await Promise.all([
-        inspectTargetBatFilesForTab(tab, tab.projectPath, tab.selectedTarget),
-        refreshTargetPathValidationForTab(tab),
-      ]);
+        await Promise.all([
+          inspectTargetBatFilesForTab(tab, tab.projectPath, tab.selectedTarget),
+          refreshTargetPathValidationForTab(tab),
+        ]);
+      }
       closeAutoConfigModal();
       const formatted = escapeHtml(res.message || 'Auto Config complete.').replace(/\n/g, '<br>');
       showAlert('Auto Config Complete', formatted, '[OK]');
@@ -5314,9 +5913,10 @@ async function init() {
             'ok'
           );
         } else if (!payload.success) {
+          const reasonSuffix = payload.error_message ? ` (${payload.error_message})` : '';
           setTabFooterStatus(
             targetTab,
-            `BAT Failed: ${payload.bat_name || 'batch'}`,
+            `BAT Failed: ${payload.bat_name || 'batch'}${reasonSuffix}`,
             formatCurrentDateTime(),
             'err'
           );

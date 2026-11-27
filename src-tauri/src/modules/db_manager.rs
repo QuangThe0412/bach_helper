@@ -272,15 +272,67 @@ fn detect_db_type(driver: Option<&str>, jdbc_url: Option<&str>, host: Option<&st
     }
 }
 
-fn extract_database_from_jdbc_url(url: &str) -> Option<String> {
+fn extract_jdbc_param(url: &str, param_name: &str) -> Option<String> {
     let lower = url.to_lowercase();
-    if let Some(idx) = lower.find("databasename=") {
-        let after = &url[idx + "databasename=".len()..];
-        let val = after.split(';').next().unwrap_or("").trim();
-        if !val.is_empty() && !has_unresolved_ant_token(val) {
-            return Some(val.to_string());
+    let needle = format!("{}=", param_name.to_lowercase());
+    let mut search_from = 0;
+
+    while let Some(rel_idx) = lower[search_from..].find(&needle) {
+        let abs_idx = search_from + rel_idx;
+        let prev_is_boundary = abs_idx == 0
+            || matches!(
+                lower.as_bytes()[abs_idx - 1],
+                b';' | b'&' | b'?' | b' ' | b'\t'
+            );
+        if prev_is_boundary {
+            let after = &url[abs_idx + needle.len()..];
+            let val = after.split([';', '&']).next().unwrap_or("").trim();
+            if !val.is_empty() && !has_unresolved_ant_token(val) {
+                return Some(val.to_string());
+            }
+        }
+        search_from = abs_idx + needle.len();
+    }
+
+    None
+}
+
+fn extract_database_from_jdbc_url(url: &str) -> Option<String> {
+    if let Some(val) = extract_jdbc_param(url, "databasename") {
+        return Some(val);
+    }
+    if let Some(val) = extract_jdbc_param(url, "database") {
+        return Some(val);
+    }
+
+    let trimmed = url.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.starts_with("jdbc:postgresql://") || lower.starts_with("jdbc:mysql://") {
+        if let Some(scheme_end) = trimmed.find("://") {
+            let rest = &trimmed[scheme_end + 3..];
+            if let Some(slash_idx) = rest.find('/') {
+                let db_part = rest[slash_idx + 1..]
+                    .split(['?', ';'])
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if !db_part.is_empty() && !has_unresolved_ant_token(db_part) {
+                    return Some(db_part.to_string());
+                }
+            }
+        }
+    } else if lower.starts_with("jdbc:oracle:thin:@") {
+        let after_at = trimmed["jdbc:oracle:thin:@".len()..].trim();
+        let db_part = if let Some(after_slashes) = after_at.strip_prefix("//") {
+            after_slashes.split('/').nth(1).unwrap_or("").trim()
+        } else {
+            after_at.rsplit(':').next().unwrap_or("").trim()
+        };
+        if !db_part.is_empty() && !has_unresolved_ant_token(db_part) {
+            return Some(db_part.to_string());
         }
     }
+
     None
 }
 
@@ -296,6 +348,34 @@ fn extract_sqlserver_from_jdbc_url(url: &str) -> Option<String> {
     None
 }
 
+fn extract_generic_jdbc_server(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_lowercase();
+    if lower.starts_with("jdbc:postgresql://") || lower.starts_with("jdbc:mysql://") {
+        if let Some(scheme_end) = trimmed.find("://") {
+            let rest = &trimmed[scheme_end + 3..];
+            let host_port = rest.split(['/', '?', ';']).next().unwrap_or("").trim();
+            if !host_port.is_empty() && !has_unresolved_ant_token(host_port) {
+                return Some(host_port.to_string());
+            }
+        }
+    } else if lower.starts_with("jdbc:oracle:thin:@") {
+        let after_at = trimmed["jdbc:oracle:thin:@".len()..].trim();
+        if let Some(after_slashes) = after_at.strip_prefix("//") {
+            let host_port = after_slashes.split('/').next().unwrap_or("").trim();
+            if !host_port.is_empty() && !has_unresolved_ant_token(host_port) {
+                return Some(host_port.to_string());
+            }
+        } else if let Some(last_colon) = after_at.rfind(':') {
+            let host_port = after_at[..last_colon].trim();
+            if !host_port.is_empty() && !has_unresolved_ant_token(host_port) {
+                return Some(host_port.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn compute_effective_server(
     host: Option<&str>,
     port_or_instance: Option<&str>,
@@ -304,6 +384,9 @@ fn compute_effective_server(
 ) -> Option<String> {
     if let Some(url) = jdbc_url {
         if let Some(srv) = extract_sqlserver_from_jdbc_url(url) {
+            return Some(srv);
+        }
+        if let Some(srv) = extract_generic_jdbc_server(url) {
             return Some(srv);
         }
     }
@@ -330,29 +413,188 @@ fn compute_effective_server(
     Some(h.to_string())
 }
 
+fn empty_database_config_info() -> DatabaseConfigInfo {
+    DatabaseConfigInfo {
+        found: false,
+        properties_file: None,
+        db_filter_file: None,
+        db_type: "Unknown".to_string(),
+        driver: None,
+        database_name_alias: None,
+        host: None,
+        port_or_instance: None,
+        effective_server: None,
+        database: None,
+        user: None,
+        password: None,
+        init_pool: None,
+        max_pool: None,
+        jdbc_url: None,
+        summary_label: "N/A".to_string(),
+        warning_message: None,
+    }
+}
+
+/// Find direct `database.properties` for Dev mode (excludes `target/` and `.filter` templates).
+pub fn find_dev_database_properties(project_path: &str) -> Option<PathBuf> {
+    let clean_proj = project_path.trim().trim_matches('"').replace('/', "\\");
+    if clean_proj.is_empty() {
+        return None;
+    }
+    let base_proj = Path::new(&clean_proj);
+    if !base_proj.is_dir() {
+        return None;
+    }
+
+    let direct_candidates = [
+        base_proj
+            .join("batch")
+            .join("properties")
+            .join("database.properties"),
+        base_proj.join("properties").join("database.properties"),
+        base_proj.join("database.properties"),
+    ];
+
+    for candidate in direct_candidates {
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    let mut walker = walkdir::WalkDir::new(base_proj).max_depth(5).into_iter();
+    while let Some(entry_res) = walker.next() {
+        let Ok(entry) = entry_res else {
+            continue;
+        };
+        if entry.depth() > 0 && entry.file_type().is_dir() {
+            let dir_name = entry.file_name().to_string_lossy().to_lowercase();
+            if matches!(
+                dir_name.as_str(),
+                "target" | ".git" | "node_modules" | "bin" | "classes"
+            ) {
+                walker.skip_current_dir();
+                continue;
+            }
+        }
+        if entry.file_type().is_file()
+            && entry.file_name().to_string_lossy().eq_ignore_ascii_case("database.properties")
+        {
+            return Some(entry.path().to_path_buf());
+        }
+    }
+
+    None
+}
+
+/// Inspect database settings directly from `<project>/.../database.properties` in Dev mode.
+pub fn inspect_database_config_dev(project_path: &str) -> DatabaseConfigInfo {
+    let clean_proj = project_path.trim().trim_matches('"');
+    if clean_proj.is_empty() {
+        return empty_database_config_info();
+    }
+
+    let Some(db_prop_path) = find_dev_database_properties(clean_proj) else {
+        let mut info = empty_database_config_info();
+        info.warning_message = Some("No database.properties file found in this Dev project.".to_string());
+        return info;
+    };
+
+    let entries = parse_database_filter_entries(&db_prop_path);
+    let prop_str = db_prop_path.to_string_lossy().replace('/', "\\");
+
+    let driver = entries.get("driver").cloned().filter(|s| !s.is_empty());
+    let database_name_alias = entries.get("database_name").cloned().filter(|s| !s.is_empty());
+    let raw_url = entries.get("url").cloned().filter(|s| !s.is_empty());
+
+    let user = entries
+        .get("user")
+        .cloned()
+        .filter(|s| !s.is_empty() && !has_unresolved_ant_token(s))
+        .or_else(|| raw_url.as_deref().and_then(|u| extract_jdbc_param(u, "user")));
+    let password = entries
+        .get("pswd")
+        .or_else(|| entries.get("password"))
+        .cloned()
+        .filter(|s| !s.is_empty() && !has_unresolved_ant_token(s))
+        .or_else(|| raw_url.as_deref().and_then(|u| extract_jdbc_param(u, "password")));
+    let init_pool = entries.get("initarray").cloned().filter(|s| !s.is_empty());
+    let max_pool = entries.get("maxarray").cloned().filter(|s| !s.is_empty());
+
+    let db_type = detect_db_type(driver.as_deref(), raw_url.as_deref(), None);
+    let effective_server = compute_effective_server(None, None, raw_url.as_deref(), &db_type);
+    let host = effective_server.clone();
+    let database = entries
+        .get("database")
+        .cloned()
+        .filter(|s| !s.is_empty() && !has_unresolved_ant_token(s))
+        .or_else(|| raw_url.as_deref().and_then(extract_database_from_jdbc_url));
+
+    let warning_message = raw_url.as_ref().and_then(|u| {
+        if has_unresolved_ant_token(u) {
+            Some(format!(
+                "JDBC URL template contains unresolved placeholder(s): {}",
+                u
+            ))
+        } else {
+            None
+        }
+    });
+
+    let found = database.is_some()
+        || user.is_some()
+        || effective_server.is_some()
+        || raw_url.is_some();
+
+    let summary_label = if !found {
+        "N/A".to_string()
+    } else {
+        match (database.as_deref(), effective_server.as_deref()) {
+            (Some(db), Some(srv)) => format!("{} ({})", db, srv),
+            (Some(db), None) => db.to_string(),
+            (None, Some(srv)) => srv.to_string(),
+            (None, None) => "Configured".to_string(),
+        }
+    };
+
+    DatabaseConfigInfo {
+        found,
+        properties_file: Some(prop_str.clone()),
+        db_filter_file: Some(prop_str),
+        db_type,
+        driver,
+        database_name_alias,
+        host,
+        port_or_instance: None,
+        effective_server,
+        database,
+        user,
+        password,
+        init_pool,
+        max_pool,
+        jdbc_url: raw_url,
+        summary_label,
+        warning_message,
+    }
+}
+
+/// Mode-aware database configuration inspector (`"dev"` vs `"prod"`).
+pub fn inspect_database_config_with_mode(
+    project_path: &str,
+    target: &str,
+    mode: Option<&str>,
+) -> DatabaseConfigInfo {
+    if mode.map(|m| m.trim().eq_ignore_ascii_case("dev")).unwrap_or(false) {
+        inspect_database_config_dev(project_path)
+    } else {
+        inspect_database_config(project_path, target)
+    }
+}
+
 /// Inspect database settings from the active project + target `.properties` file and `database.properties.filter`.
 pub fn inspect_database_config(project_path: &str, target: &str) -> DatabaseConfigInfo {
     let clean_proj = project_path.trim().trim_matches('"');
     if clean_proj.is_empty() {
-        return DatabaseConfigInfo {
-            found: false,
-            properties_file: None,
-            db_filter_file: None,
-            db_type: "Unknown".to_string(),
-            driver: None,
-            database_name_alias: None,
-            host: None,
-            port_or_instance: None,
-            effective_server: None,
-            database: None,
-            user: None,
-            password: None,
-            init_pool: None,
-            max_pool: None,
-            jdbc_url: None,
-            summary_label: "N/A".to_string(),
-            warning_message: None,
-        };
+        return empty_database_config_info();
     }
 
     let build_dir = find_build_dir(clean_proj);
@@ -683,10 +925,11 @@ fn test_tcp_fallback(server: &str, db_type: &str) -> (bool, String) {
     }
 }
 
-/// Test connection to the database configured in the selected project + target `.properties`.
-pub fn test_database_connection(project_path: &str, target: &str) -> DatabaseTestResult {
+fn test_database_connection_with_info(
+    info: DatabaseConfigInfo,
+    empty_msg: &str,
+) -> DatabaseTestResult {
     let started = Instant::now();
-    let info = inspect_database_config(project_path, target);
 
     let server_str = info
         .effective_server
@@ -705,8 +948,7 @@ pub fn test_database_connection(project_path: &str, target: &str) -> DatabaseTes
             user: user_str,
             duration_ms: started.elapsed().as_millis() as u64,
             server_version: None,
-            message: "No database server configuration found in selected target .properties file."
-                .to_string(),
+            message: empty_msg.to_string(),
         };
     }
 
@@ -755,5 +997,31 @@ pub fn test_database_connection(project_path: &str, target: &str) -> DatabaseTes
         duration_ms: started.elapsed().as_millis() as u64,
         server_version: None,
         message,
+    }
+}
+
+/// Test connection to the database configured in the selected project + target `.properties`.
+pub fn test_database_connection(project_path: &str, target: &str) -> DatabaseTestResult {
+    let info = inspect_database_config(project_path, target);
+    test_database_connection_with_info(
+        info,
+        "No database server configuration found in selected target .properties file.",
+    )
+}
+
+/// Mode-aware database connection test (`"dev"` reads `database.properties`; `"prod"` uses Ant target `.properties`).
+pub fn test_database_connection_with_mode(
+    project_path: &str,
+    target: &str,
+    mode: Option<&str>,
+) -> DatabaseTestResult {
+    if mode.map(|m| m.trim().eq_ignore_ascii_case("dev")).unwrap_or(false) {
+        let info = inspect_database_config_dev(project_path);
+        test_database_connection_with_info(
+            info,
+            "No database server configuration found in Dev database.properties file.",
+        )
+    } else {
+        test_database_connection(project_path, target)
     }
 }

@@ -38,6 +38,8 @@ pub struct AppSettings {
     pub project_groups: HashMap<String, Vec<BatchGroup>>,
     #[serde(default)]
     pub project_target_paths: HashMap<String, String>,
+    #[serde(default)]
+    pub project_modes: HashMap<String, String>,
 }
 
 impl Default for AppSettings {
@@ -53,6 +55,7 @@ impl Default for AppSettings {
             active_tab_index: 0,
             project_groups: HashMap::new(),
             project_target_paths: HashMap::new(),
+            project_modes: HashMap::new(),
         }
     }
 }
@@ -536,4 +539,44 @@ pub fn set_project_target_path(
 
     save_settings(&settings)?;
     Ok(stored)
+}
+
+pub fn get_project_run_mode(project_path: &str) -> String {
+    let key = normalize_project_key(project_path);
+    if key.is_empty() {
+        return "prod".to_string();
+    }
+    let settings = load_settings();
+    let stored = settings
+        .project_modes
+        .get(&key)
+        .map(|s| s.trim().to_lowercase())
+        .unwrap_or_default();
+    if stored == "dev" {
+        "dev".to_string()
+    } else {
+        "prod".to_string()
+    }
+}
+
+pub fn set_project_run_mode(project_path: &str, mode: &str) -> Result<String, String> {
+    let key = normalize_project_key(project_path);
+    if key.is_empty() {
+        return Err("Please select a project directory before changing mode.".to_string());
+    }
+
+    let clean_mode = match mode.trim().to_lowercase().as_str() {
+        "dev" => "dev",
+        "prod" | "production" => "prod",
+        other => return Err(format!("Unsupported run mode '{}'. Expected 'prod' or 'dev'.", other)),
+    };
+
+    let mut settings = load_settings();
+    if clean_mode == "prod" {
+        settings.project_modes.remove(&key);
+    } else {
+        settings.project_modes.insert(key, "dev".to_string());
+    }
+    save_settings(&settings)?;
+    Ok(clean_mode.to_string())
 }

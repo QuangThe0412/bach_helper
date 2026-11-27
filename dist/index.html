@@ -1,949 +1,1044 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>BATCH HELPER</title>
-    <link rel="icon" type="image/svg+xml" href="./assets/batch-helper-logo.svg" />
-    <script type="module" crossorigin src="/assets/index-DsaWPc8p.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-vC81rebm.css">
-  </head>
-  <body>
-    <div class="app-container">
 
-      <!-- 0. MULTI-PROJECT TAB BAR -->
-      <div class="project-tabs-bar">
-        <div id="project-tabs-list" class="project-tabs-list"></div>
-        <button id="btn-add-tab" class="win95-btn btn-add-tab btn-bold" title="Open a new project tab">
-          + New Tab
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BATCH HELPER</title>
+  <link rel="icon" type="image/svg+xml" href="./assets/batch-helper-logo.svg" />
+  <script type="module" crossorigin src="/assets/index-DbWVAlPx.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-DRzfvf8n.css">
+</head>
+
+<body>
+  <div class="app-container">
+
+    <!-- 0. MULTI-PROJECT TAB BAR -->
+    <div class="project-tabs-bar">
+      <div id="project-tabs-list" class="project-tabs-list"></div>
+      <button id="btn-add-tab" class="win95-btn btn-add-tab btn-bold" title="Open a new project tab">
+        + New Tab
+      </button>
+    </div>
+
+    <!-- 1. PROJECT & TARGET BUILD TOOLBAR -->
+    <fieldset id="project-toolbar-box" class="win95-box top-toolbar-box">
+      <legend><b>Project</b></legend>
+
+      <!-- Row 1: Combined Path & History -->
+      <div class="toolbar-row project-path-row">
+        <label for="project-path-input" class="row-label">Path:</label>
+        <input id="project-path-input" type="text" class="input-path"
+          placeholder="Select or enter project directory path..." />
+        <button id="btn-browse-folder" class="win95-btn btn-bold">
+          Browse...
         </button>
+
+        <label class="row-label toolbar-right-label">History:</label>
+        <div id="history-dropdown" class="win95-dropdown select-history">
+          <button id="btn-history-dropdown" type="button" class="win95-dropdown-trigger"
+            title="Select or remove recent projects">
+            <span id="history-dropdown-label" class="win95-dropdown-label">(No history)</span>
+            <span class="win95-dropdown-arrow">&#9662;</span>
+          </button>
+          <div id="history-dropdown-menu" class="win95-dropdown-menu" style="display: none;"></div>
+        </div>
       </div>
 
-      <!-- 1. PROJECT & TARGET BUILD TOOLBAR -->
-      <fieldset class="win95-box top-toolbar-box">
-        <legend><b>Project</b></legend>
-
-        <!-- Row 1: Combined Path & History -->
-        <div class="toolbar-row">
-          <label for="project-path-input" class="row-label">Path:</label>
-          <input
-            id="project-path-input"
-            type="text"
-            class="input-path"
-            placeholder="Select or enter project directory path..."
-          />
-          <button id="btn-browse-folder" class="win95-btn btn-bold">
-            Browse...
-          </button>
-
-          <label class="row-label row-label-short">History:</label>
-          <div id="history-dropdown" class="win95-dropdown select-history">
-            <button id="btn-history-dropdown" type="button" class="win95-dropdown-trigger" title="Select or remove recent projects">
-              <span id="history-dropdown-label" class="win95-dropdown-label">(No history)</span>
-              <span class="win95-dropdown-arrow">&#9662;</span>
-            </button>
-            <div id="history-dropdown-menu" class="win95-dropdown-menu" style="display: none;"></div>
-          </div>
-        </div>
-
-        <!-- Row 1b: Target Build Path (TARGET_HOME) & Pre-build Validation -->
-        <div class="toolbar-row target-path-row">
-          <label for="target-build-path-input" class="row-label" title="Target build output directory (TARGET_HOME / Ant target.dir)">Target Dir:</label>
-          <input
-            id="target-build-path-input"
-            type="text"
-            class="input-path input-target-path"
-            placeholder="Default: &lt;project&gt;\target (select a shorter path if warning appears)"
-          />
-          <button id="btn-browse-target-path" class="win95-btn" title="Select custom Target Build Path (TARGET_HOME)" disabled>
-            Browse...
-          </button>
-          <button id="btn-reset-target-path" class="win95-btn" title="Reset Target Build Path to project default" disabled>
+      <!-- Row 1b: Target Build Path (TARGET_HOME) & Pre-build Validation -->
+      <div id="target-path-row" class="toolbar-row target-path-row">
+        <label for="target-build-path-input" class="row-label"
+          title="Target build output directory (TARGET_HOME / Ant target.dir)">Target Dir:</label>
+        <input id="target-build-path-input" type="text" class="input-path input-target-path"
+          placeholder="Default: &lt;project&gt;\target (select a shorter path if warning appears)" />
+        <button id="btn-browse-target-path" class="win95-btn" title="Select custom Target Build Path (TARGET_HOME)"
+          disabled>
+          Browse...
+        </button>
+        <div class="target-path-right-actions">
+          <button id="btn-reset-target-path" class="win95-btn" title="Reset Target Build Path to project default"
+            disabled>
             Default
           </button>
-          <span id="badge-target-path-status" class="badge badge-gray target-path-status-badge" title="Pre-build Windows CMD/BAT path length validation">
+          <span id="badge-target-path-status" class="badge badge-gray target-path-status-badge"
+            title="Pre-build Windows CMD/BAT path length validation">
             PATH: N/A
           </span>
         </div>
-
-        <div id="target-path-warning-bar" class="target-path-warning-bar" style="display: none;">
-          <span class="target-path-warning-icon">[!]</span>
-          <span id="target-path-warning-text" class="target-path-warning-text"></span>
-          <button id="btn-fix-target-path-inline" type="button" class="win95-btn btn-xs btn-bold">
-            Change Target Dir...
-          </button>
-        </div>
-
-        <!-- Row 2: Target Selection & Build Button -->
-        <div class="toolbar-row build-control-row">
-          <label for="select-ant-target" class="row-label">Target:</label>
-          <select id="select-ant-target" class="select-target">
-            <option value="">-- Select a project to load targets --</option>
-          </select>
-
-          <button id="btn-show-config" class="win95-btn" title="Open selected target .properties file in default OS application" disabled>
-            Show Config
-          </button>
-
-          <button id="btn-run-build" class="win95-btn btn-build btn-bold" disabled>
-            Build
-          </button>
-          <button
-            id="btn-cancel-build"
-            class="win95-btn btn-cancel-danger btn-bold"
-            title="Cancel ongoing build and terminate child processes"
-            style="display: none;"
-          >
-            Cancel Build
-          </button>
-
-          <div class="build-status-wrapper">
-            <span id="badge-build-status" class="badge badge-gray" title="Click to toggle CMD build log">READY</span>
-          </div>
-
-          <div class="toolbar-spacer"></div>
-
-          <button id="btn-auto-config" class="win95-btn btn-bold" title="Check Ant, Java, Window Size and configure build.xml &amp; .properties">
-            Auto Config
-          </button>
-          <button id="btn-toggle-cmd" class="win95-btn">
-            Show CMD
-          </button>
-          <button id="btn-open-build-dir" class="win95-btn" title="Open build.xml folder in Explorer" disabled>
-            Open Build Folder
-          </button>
-        </div>
-      </fieldset>
-
-      <!-- 2. MAIN WORKSPACE: SPLIT BATCH EXPLORER (40/60) + COLLAPSIBLE CMD DRAWER -->
-      <div class="main-workspace">
-
-        <!-- TOP: BATCH FILES EXPLORER (LEFT LIST 40% + RIGHT PREVIEW 60%) -->
-        <fieldset class="win95-box split-col bat-col">
-          <legend class="col-legend">
-            <span>Batch Files (target/batch/batfiles)</span>
-            <div class="legend-actions">
-              <button id="btn-open-log" class="win95-btn btn-xs" title="Configured batch log file" disabled>
-                File Log (N/A)
-              </button>
-              <button id="btn-open-app-log" class="win95-btn btn-xs" title="Configured application log file" disabled>
-                App Log (N/A)
-              </button>
-              <button id="btn-clear-all-log" class="win95-btn btn-xs" title="Clear all logs (target .log files and CMD console)" disabled>
-                Clear All Log
-              </button>
-              <button id="btn-open-bat-dir" class="win95-btn btn-xs" title="Open batch folder in Windows Explorer" disabled>
-                Open Folder
-              </button>
-            </div>
-          </legend>
-
-          <!-- Batch Folder Path Selector (Editable + Browse fallback) -->
-          <div class="bat-control-bar">
-            <label for="input-bat-folder" class="bar-label">Folder:</label>
-            <input
-              id="input-bat-folder"
-              type="text"
-              class="bar-input"
-              placeholder="Auto-detected from target .properties or browse custom folder..."
-            />
-            <button id="btn-browse-bat-folder" class="win95-btn btn-xs" title="Browse custom batch files folder">
-              Browse...
-            </button>
-          </div>
-
-          <!-- Split Pane: 40% List / 60% Context Preview -->
-          <div id="bat-split-container" class="bat-split-container">
-            <div id="bat-list-pane" class="bat-list-pane">
-              <!-- Search / Filter Bar -->
-              <div class="bat-control-bar">
-                <label for="input-bat-filter" class="bar-label">Filter:</label>
-                <input
-                  id="input-bat-filter"
-                  type="text"
-                  class="bar-input"
-                  placeholder="Filter by prefix (comma-separated, e.g. MSTB590021,MSTB590022)..."
-                />
-                <span id="meta-bat-selected" class="badge badge-blue" style="display: none;">0 sel</span>
-                <span id="meta-bat-count" class="badge badge-blue">0 files</span>
-              </div>
-
-              <!-- Saved Batch Groups Bar (Project-scoped) -->
-              <div id="bat-groups-bar" class="bat-groups-bar" style="display: none;">
-                <span class="bat-groups-label">Groups:</span>
-                <div id="bat-groups-list" class="bat-groups-list"></div>
-              </div>
-
-              <!-- Explorer Table (No Size Column, Supports Shift/Ctrl/Ctrl+A Multi-Select) -->
-              <div id="bat-table-container" class="explorer-table-container" tabindex="0">
-                <table class="win95-table bat-table">
-                  <thead>
-                    <tr>
-                      <th style="width: 28px; text-align: center;">#</th>
-                      <th>File Name (.bat)</th>
-                      <th style="width: 122px; text-align: center;">Modified</th>
-                      <th style="width: 54px; text-align: center;">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody id="tbody-bat-files">
-                    <tr>
-                      <td colspan="4" class="empty-row">
-                        No .bat files found in target folder. Run Build or browse a custom folder.
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            <div id="bat-split-resizer" class="bat-split-resizer" title="Drag left/right to resize panes"></div>
-
-            <div id="bat-preview-pane" class="bat-preview-pane">
-              <div class="bat-preview-header">
-                <span id="bat-preview-title" class="bat-preview-title">Select a .bat file to view content</span>
-                <div class="bat-preview-actions">
-                  <button id="btn-toggle-bat-theme" class="win95-btn btn-xs" title="Toggle light/dark syntax theme">
-                    Dark
-                  </button>
-                  <button id="btn-open-selected-bat" class="win95-btn btn-xs" title="Open selected .bat file in OS default text editor (.txt)" disabled>
-                    Open File
-                  </button>
-                  <button id="btn-run-selected-bat" class="win95-btn btn-xs btn-bold" disabled>
-                    Run
-                  </button>
-                </div>
-              </div>
-              <div class="bat-preview-body">
-                <pre id="bat-preview-content" class="bat-code-viewer">Select a .bat file from the left list to inspect its script content.</pre>
-              </div>
-            </div>
-          </div>
-        </fieldset>
-
-        <!-- BOTTOM: COLLAPSIBLE CMD REALTIME CONSOLE DRAWER -->
-        <fieldset id="cmd-panel-box" class="win95-box split-col console-col cmd-drawer" style="display: none;">
-          <legend class="col-legend">
-            <span>CMD</span>
-            <div class="legend-actions">
-              <button id="btn-clear-cmd-log" class="win95-btn btn-xs" title="Clear CMD build and batch execution console output">
-                Clear All Log
-              </button>
-              <button id="btn-expand-cmd" class="win95-btn btn-xs" title="Expand or restore CMD height">
-                Expand
-              </button>
-              <button id="btn-hide-cmd" class="win95-btn btn-xs" title="Hide CMD panel">
-                Hide
-              </button>
-            </div>
-          </legend>
-
-          <div class="console-wrapper">
-            <div id="build-console-output" class="retro-terminal"></div>
-          </div>
-        </fieldset>
-
       </div>
 
-      <!-- 3. FOOTER / STATUS BAR -->
-      <div class="status-bar app-footer-bar">
-        <div id="footer-ant-btn" class="status-bar-field footer-clickable" title="Click to configure &amp; inspect Apache Ant">
-          <span class="footer-label"><b>Ant:</b></span>
-          <span id="footer-ant-val" class="footer-val">Checking...</span>
-          <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"/></svg></span>
-        </div>
+      <div id="target-path-warning-bar" class="target-path-warning-bar" style="display: none;">
+        <span class="target-path-warning-icon">[!]</span>
+        <span id="target-path-warning-text" class="target-path-warning-text"></span>
+        <button id="btn-fix-target-path-inline" type="button" class="win95-btn btn-xs btn-bold">
+          Change Target Dir...
+        </button>
+      </div>
 
-        <div id="footer-java-btn" class="status-bar-field footer-clickable" title="Click to configure &amp; inspect Java / JDK">
-          <span class="footer-label"><b>Java:</b></span>
-          <span id="footer-java-val" class="footer-val">Checking...</span>
-          <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"/></svg></span>
+      <!-- Row 1c: Dev Mode Paths Summary (Shown when Mode = Dev, matches Prod toolbar style) -->
+      <div id="dev-paths-panel" class="dev-paths-panel" style="display: none;">
+        <div class="toolbar-row dev-path-row">
+          <label for="dev-path-log4j" class="row-label" title="stcliblog4j.properties path">Log4j:</label>
+          <input id="dev-path-log4j" type="text" class="input-path input-dev-path" readonly
+            placeholder="(Not found)" />
+          <div class="dev-path-actions">
+            <span id="badge-dev-log4j" class="badge badge-gray dev-path-badge">N/A</span>
+            <button id="btn-open-dev-log4j" type="button" class="win95-btn" disabled>Open</button>
+          </div>
+          <label for="dev-path-db" class="row-label toolbar-right-label" title="database.properties path">DB Props:</label>
+          <input id="dev-path-db" type="text" class="input-path input-dev-path" readonly
+            placeholder="(Not found)" />
+          <div class="dev-path-actions">
+            <span id="badge-dev-db" class="badge badge-gray dev-path-badge">N/A</span>
+            <button id="btn-open-dev-db" type="button" class="win95-btn" disabled>Open</button>
+          </div>
         </div>
-
-        <div id="footer-db-btn" class="status-bar-field footer-clickable" title="Click to inspect &amp; test Database connection from selected target .properties">
-          <span class="footer-label"><b>DB:</b></span>
-          <span id="footer-db-val" class="footer-val">N/A</span>
-          <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"/></svg></span>
-        </div>
-
-        <div id="footer-config-btn" class="status-bar-field footer-clickable" title="Click to configure PowerShell window &amp; screenshot settings (setting.json)">
-          <span class="footer-label"><b>Settings:</b></span>
-          <span id="footer-config-val" class="footer-val">1000x650</span>
-          <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z"/></svg></span>
-        </div>
-
-        <div id="footer-status-pill" class="status-bar-field footer-pill">
-          <span id="footer-status-text">Ready</span>
+        <div class="toolbar-row dev-path-row">
+          <label for="dev-path-proploc" class="row-label" title="propertie.location path">Prop Loc:</label>
+          <input id="dev-path-proploc" type="text" class="input-path input-dev-path" readonly
+            placeholder="(Not found)" />
+          <div class="dev-path-actions">
+            <span id="badge-dev-proploc" class="badge badge-gray dev-path-badge">N/A</span>
+            <button id="btn-open-dev-proploc" type="button" class="win95-btn" disabled>Open</button>
+          </div>
+          <label for="dev-path-setbat" class="row-label toolbar-right-label" title="SetBatchPath.bat path">SetBatch:</label>
+          <input id="dev-path-setbat" type="text" class="input-path input-dev-path" readonly
+            placeholder="(Not found)" />
+          <div class="dev-path-actions">
+            <span id="badge-dev-setbat" class="badge badge-gray dev-path-badge">N/A</span>
+            <button id="btn-open-dev-setbat" type="button" class="win95-btn" disabled>Open</button>
+          </div>
         </div>
       </div>
 
-    </div>
+      <!-- Row 2: Mode, Target Selection & Build Button -->
+      <div class="toolbar-row build-control-row">
+        <label for="select-run-mode" class="row-label row-label-short">Mode:</label>
+        <select id="select-run-mode" class="select-run-mode"
+          title="Switch between Production (Ant Build) and Dev (Direct Eclipse/Source) mode">
+          <option value="prod">Production</option>
+          <option value="dev">Dev</option>
+        </select>
 
-    <!-- MODAL 1: APACHE ANT CONFIGURATION -->
-    <div id="modal-ant" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-medium">
-        <div class="title-bar">
-          <div class="title-bar-text">Apache Ant Configuration</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-ant"></button>
-          </div>
+        <label for="select-ant-target" class="row-label">Target:</label>
+        <select id="select-ant-target" class="select-target">
+          <option value="">-- Select a project to load targets --</option>
+        </select>
+
+        <button id="btn-show-config" class="win95-btn"
+          title="Open selected target .properties file in default OS application" disabled>
+          Show Config
+        </button>
+
+        <button id="btn-run-build" class="win95-btn btn-build btn-bold" disabled>
+          Build
+        </button>
+        <button id="btn-cancel-build" class="win95-btn btn-cancel-danger btn-bold"
+          title="Cancel ongoing build and terminate child processes" style="display: none;">
+          Cancel Build
+        </button>
+
+        <div class="build-status-wrapper">
+          <span id="badge-build-status" class="badge badge-gray" title="Click to toggle CMD build log">READY</span>
         </div>
-        <div class="window-body modal-content-box">
-          <fieldset class="win95-box">
-            <legend><b>System Ant Environment (CMD)</b></legend>
-            <table class="modal-info-table">
-              <tr>
-                <td class="lbl">Status:</td>
-                <td id="modal-ant-status"><span class="badge badge-gray">Checking...</span></td>
-              </tr>
-              <tr>
-                <td class="lbl">Version:</td>
-                <td id="modal-ant-version" class="text-bold">-</td>
-              </tr>
-              <tr>
-                <td class="lbl">where ant:</td>
-                <td id="modal-ant-path" class="text-mono">-</td>
-              </tr>
-              <tr>
-                <td class="lbl">ANT_HOME:</td>
-                <td id="modal-ant-home" class="text-mono">-</td>
-              </tr>
-            </table>
-          </fieldset>
 
-          <fieldset class="win95-box">
-            <legend><b>Select Ant Version &amp; Quick Environment Setup</b></legend>
-            <div class="modal-choice-row">
-              <label for="modal-select-ant">Ant:</label>
-              <select id="modal-select-ant">
-                <option value="">Loading Ant options...</option>
-              </select>
-              <button id="modal-btn-browse-ant" class="win95-btn btn-sm" title="Browse custom Ant directory">
-                Browse...
-              </button>
-              <button id="modal-btn-extract-ant" class="win95-btn btn-sm" style="display: none;">
-                Extract ZIP
-              </button>
-            </div>
-            <div id="modal-ant-choice-desc" class="modal-desc-note text-mono text-muted">
-              Default: System Ant from PATH
-            </div>
-          </fieldset>
+        <div class="toolbar-spacer"></div>
 
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-test-ant" class="win95-btn">
-              Test Ant
-            </button>
-            <button id="modal-btn-set-ant-env" class="win95-btn btn-bold" style="margin-left: 6px;" title="Set ANT_HOME and add bin to PATH">
-              Set Environment
-            </button>
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-close-ant" class="win95-btn btn-bold">
-              Close
-            </button>
-          </div>
-        </div>
+        <button id="btn-auto-config" class="win95-btn btn-bold"
+          title="Check Ant, Java, Window Size and configure build.xml &amp; .properties">
+          Auto Config
+        </button>
+        <button id="btn-toggle-cmd" class="win95-btn">
+          Show CMD
+        </button>
+        <button id="btn-open-build-dir" class="win95-btn" title="Open build.xml folder in Explorer" disabled>
+          Open Build Folder
+        </button>
       </div>
-    </div>
+    </fieldset>
 
-    <!-- MODAL 2: JAVA (JDK) CONFIGURATION -->
-    <div id="modal-java" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-medium">
-        <div class="title-bar">
-          <div class="title-bar-text">Java Runtime (JDK) Configuration</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-java"></button>
+    <!-- 2. MAIN WORKSPACE: SPLIT BATCH EXPLORER (40/60) + COLLAPSIBLE CMD DRAWER -->
+    <div class="main-workspace">
+
+      <!-- TOP: BATCH FILES EXPLORER (LEFT LIST 40% + RIGHT PREVIEW 60%) -->
+      <fieldset class="win95-box split-col bat-col">
+        <legend class="col-legend">
+          <span id="bat-col-legend-text">Batch Files (target/batch/batfiles)</span>
+          <div class="legend-actions">
+            <button id="btn-open-log" class="win95-btn btn-xs" title="Configured batch log file" disabled>
+              File Log (N/A)
+            </button>
+            <button id="btn-open-app-log" class="win95-btn btn-xs" title="Configured application log file" disabled>
+              App Log (N/A)
+            </button>
+            <button id="btn-clear-all-log" class="win95-btn btn-xs"
+              title="Clear all logs (target .log files and CMD console)" disabled>
+              Clear All Log
+            </button>
+            <button id="btn-open-bat-dir" class="win95-btn btn-xs" title="Open batch folder in Windows Explorer"
+              disabled>
+              Open Folder
+            </button>
           </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <fieldset class="win95-box">
-            <legend><b>System Java Environment (CMD)</b></legend>
-            <table class="modal-info-table">
-              <tr>
-                <td class="lbl">Status:</td>
-                <td id="modal-java-status"><span class="badge badge-gray">Checking...</span></td>
-              </tr>
-              <tr>
-                <td class="lbl">Java Version:</td>
-                <td id="modal-java-version" class="text-bold">-</td>
-              </tr>
-              <tr>
-                <td class="lbl">Javac Version:</td>
-                <td id="modal-javac-version">-</td>
-              </tr>
-              <tr>
-                <td class="lbl">where java:</td>
-                <td id="modal-java-path" class="text-mono">-</td>
-              </tr>
-              <tr>
-                <td class="lbl">JAVA_HOME:</td>
-                <td id="modal-java-home" class="text-mono">-</td>
-              </tr>
-            </table>
-          </fieldset>
+        </legend>
 
-          <fieldset class="win95-box">
-            <legend><b>Select JDK &amp; Quick Environment Setup</b></legend>
-            <div class="modal-choice-row">
-              <label for="modal-select-jdk">JDK:</label>
-              <select id="modal-select-jdk">
-                <option value="">Loading JDKs...</option>
-              </select>
-              <button id="modal-btn-browse-jdk" class="win95-btn btn-sm" title="Browse custom JDK directory">
-                Browse...
-              </button>
+        <!-- Batch Folder Path Selector (Editable + Browse fallback) -->
+        <div class="bat-control-bar">
+          <label for="input-bat-folder" class="bar-label">Folder:</label>
+          <input id="input-bat-folder" type="text" class="bar-input"
+            placeholder="Auto-detected from target .properties or browse custom folder..." />
+          <button id="btn-browse-bat-folder" class="win95-btn btn-xs" title="Browse custom batch files folder">
+            Browse...
+          </button>
+        </div>
+
+        <!-- Split Pane: 40% List / 60% Context Preview -->
+        <div id="bat-split-container" class="bat-split-container">
+          <div id="bat-list-pane" class="bat-list-pane">
+            <!-- Search / Filter Bar -->
+            <div class="bat-control-bar">
+              <label for="input-bat-filter" class="bar-label">Filter:</label>
+              <input id="input-bat-filter" type="text" class="bar-input"
+                placeholder="Filter by prefix (comma-separated, e.g. MSTB590021,MSTB590022)..." />
+              <span id="meta-bat-selected" class="badge badge-blue" style="display: none;">0 sel</span>
+              <span id="meta-bat-count" class="badge badge-blue">0 files</span>
             </div>
-            <div id="modal-jdk-choice-desc" class="modal-desc-note text-mono text-muted">
-              Select a JDK to use for Ant build and environment setup.
+
+            <!-- Saved Batch Groups Bar (Project-scoped) -->
+            <div id="bat-groups-bar" class="bat-groups-bar" style="display: none;">
+              <span class="bat-groups-label">Groups:</span>
+              <div id="bat-groups-list" class="bat-groups-list"></div>
             </div>
-          </fieldset>
 
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-test-java" class="win95-btn">
-              Test Java
-            </button>
-            <button id="modal-btn-set-java-env" class="win95-btn btn-bold" style="margin-left: 6px;" title="Set JAVA_HOME and add bin to PATH">
-              Set Environment
-            </button>
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-close-java" class="win95-btn btn-bold">
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 3: DATABASE CONFIGURATION & CONNECTION TEST -->
-    <div id="modal-db" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-medium" style="width: 580px;">
-        <div class="title-bar">
-          <div class="title-bar-text">Database Configuration &amp; Connection Test</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-db"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="modal-scroll-area">
-            <fieldset class="win95-box">
-              <legend><b>Target Database Connection (.properties)</b></legend>
-              <table class="modal-info-table autoconfig-target-table">
-                <tr>
-                  <td class="lbl">Status:</td>
-                  <td id="modal-db-status"><span class="badge badge-gray">N/A</span></td>
-                </tr>
-                <tr>
-                  <td class="lbl">DB Type / Driver:</td>
-                  <td id="modal-db-driver" class="text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Server / Host:</td>
-                  <td id="modal-db-server" class="text-bold text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Port / Instance:</td>
-                  <td id="modal-db-port" class="text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Database Name:</td>
-                  <td id="modal-db-name" class="text-bold text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">User:</td>
-                  <td id="modal-db-user" class="text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Password:</td>
-                  <td>
-                    <div class="db-pwd-row">
-                      <span id="modal-db-password" class="text-mono">-</span>
-                      <button type="button" id="modal-btn-toggle-db-pwd" class="win95-btn btn-xs">Show</button>
-                    </div>
-                  </td>
-                </tr>
-                <tr>
-                  <td class="lbl">Pool (Init / Max):</td>
-                  <td id="modal-db-pool" class="text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">JDBC URL:</td>
-                  <td><div id="modal-db-url" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-                <tr>
-                  <td class="lbl">Properties File:</td>
-                  <td><div id="modal-db-prop-file" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-              </table>
-
-              <div id="modal-db-warning" class="autoconfig-summary" style="display: none; color: #aa0000;"></div>
-              <div id="modal-db-test-result" class="db-test-result-box" style="display: none;"></div>
-            </fieldset>
-          </div>
-
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-test-db" class="win95-btn btn-bold">
-              Test Connection
-            </button>
-            <button id="modal-btn-refresh-db" class="win95-btn" style="margin-left: 6px;">
-              Refresh
-            </button>
-            <button id="modal-btn-open-db-prop" class="win95-btn" style="margin-left: 6px;">
-              Open Config
-            </button>
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-close-db" class="win95-btn btn-bold">
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 4: BAT RUN SETTINGS (setting.json) -->
-    <div id="modal-settings" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-settings-window">
-        <div class="title-bar">
-          <div class="title-bar-text">BAT Run Settings</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-settings"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="modal-scroll-area">
-            <fieldset class="win95-box">
-              <legend><b>PowerShell Batch Window</b></legend>
-              <table class="modal-info-table">
-                <tr>
-                  <td class="lbl">Window Width (px):</td>
-                  <td>
-                    <input id="setting-ps-width" type="number" min="320" max="3840" step="10" class="setting-num-input" />
-                  </td>
-                </tr>
-                <tr>
-                  <td class="lbl">Window Height (px):</td>
-                  <td>
-                    <input id="setting-ps-height" type="number" min="240" max="2160" step="10" class="setting-num-input" />
-                  </td>
-                </tr>
-              </table>
-              <label class="setting-toggle-row" for="setting-auto-capture">
-                <input id="setting-auto-capture" type="checkbox" />
-                <span class="setting-toggle-text">Auto Screenshot Capture (Clipboard)</span>
-                <span id="setting-auto-capture-state" class="badge badge-green">ON</span>
-              </label>
-            </fieldset>
-
-            <fieldset class="win95-box" style="margin-top: 8px !important;">
-              <legend><b>Auto Save Image</b></legend>
-              <label class="setting-toggle-row" for="setting-auto-save-image" style="margin-top: 2px;">
-                <input id="setting-auto-save-image" type="checkbox" />
-                <span class="setting-toggle-text">Auto Save Image (PNG after BAT execution)</span>
-                <span id="setting-auto-save-image-state" class="badge badge-gray">OFF</span>
-              </label>
-              <div class="modal-choice-row setting-path-row" style="margin-top: 8px;">
-                <label for="setting-screenshot-dir" class="setting-path-label">Path:</label>
-                <input
-                  id="setting-screenshot-dir"
-                  type="text"
-                  class="bar-input setting-path-input"
-                  placeholder="Default: {setting.json folder}\\image"
-                />
-                <button type="button" id="modal-btn-browse-screenshot-dir" class="win95-btn btn-sm" title="Browse destination folder for Auto Save Image">
-                  Browse...
-                </button>
-                <button type="button" id="modal-btn-default-screenshot-dir" class="win95-btn btn-sm" title="Reset to default {setting.json folder}\\image">
-                  Default
-                </button>
-                <button type="button" id="modal-btn-open-screenshot-dir" class="win95-btn btn-sm" title="Open screenshot folder in Explorer">
-                  Open Folder
-                </button>
-              </div>
-              <div id="setting-screenshot-default-hint" class="modal-desc-note text-mono text-muted path-scroll-box">
-                Default: {setting.json folder}\image\{project}\{bat}.png (overwrites existing)
-              </div>
-              <div id="modal-setting-file-desc" class="modal-desc-note text-mono text-muted path-scroll-box">
-                Config: setting.json
-              </div>
-              <div id="setting-unsaved-note" class="autoconfig-summary" style="display: none; color: #995500; margin-top: 6px;"></div>
-            </fieldset>
-          </div>
-
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-reset-settings" class="win95-btn">
-              Reset Default
-            </button>
-            <button id="modal-btn-pick-size" class="win95-btn" style="margin-left: 6px;" title="Open resizable simulated CMD window to calibrate width and height">
-              Size
-            </button>
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-save-settings" class="win95-btn btn-bold" style="margin-right: 6px;">
-              Save
-            </button>
-            <button id="modal-btn-close-settings" class="win95-btn">
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 5: AUTO CONFIG CHECKLIST & APPLY -->
-    <div id="modal-auto-config" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-medium" style="width: 640px;">
-        <div class="title-bar">
-          <div class="title-bar-text">Auto Config - Environment &amp; Project Check</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-autoconfig"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="modal-scroll-area">
-            <fieldset class="win95-box">
-              <legend><b>1. Prerequisite Environment Checks</b></legend>
-              <table class="autoconfig-table">
-                <tbody>
+            <!-- Explorer Table (No Size Column, Supports Shift/Ctrl/Ctrl+A Multi-Select) -->
+            <div id="bat-table-container" class="explorer-table-container" tabindex="0">
+              <table class="win95-table bat-table">
+                <thead>
                   <tr>
-                    <td class="autoconfig-item"><b>1. Apache Ant</b></td>
-                    <td class="autoconfig-status"><span id="autoconfig-check-ant-badge" class="badge badge-gray">CHECKING</span></td>
-                    <td class="autoconfig-detail-cell">
-                      <div id="autoconfig-check-ant-detail" class="path-scroll-box text-mono">-</div>
-                    </td>
-                    <td class="autoconfig-action">
-                      <button id="autoconfig-btn-fix-ant" class="win95-btn btn-xs">Config</button>
-                    </td>
+                    <th style="width: 28px; text-align: center;">#</th>
+                    <th>File Name (.bat)</th>
+                    <th style="width: 122px; text-align: center;">Modified</th>
+                    <th style="width: 54px; text-align: center;">Action</th>
                   </tr>
+                </thead>
+                <tbody id="tbody-bat-files">
                   <tr>
-                    <td class="autoconfig-item"><b>2. Java (JDK)</b></td>
-                    <td class="autoconfig-status"><span id="autoconfig-check-java-badge" class="badge badge-gray">CHECKING</span></td>
-                    <td class="autoconfig-detail-cell">
-                      <div id="autoconfig-check-java-detail" class="path-scroll-box text-mono">-</div>
-                    </td>
-                    <td class="autoconfig-action">
-                      <button id="autoconfig-btn-fix-java" class="win95-btn btn-xs">Config</button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td class="autoconfig-item"><b>3. Run .bat Window Size</b></td>
-                    <td class="autoconfig-status"><span id="autoconfig-check-window-badge" class="badge badge-gray">CHECKING</span></td>
-                    <td class="autoconfig-detail-cell">
-                      <div id="autoconfig-check-window-detail" class="path-scroll-box text-mono">-</div>
-                    </td>
-                    <td class="autoconfig-action">
-                      <button id="autoconfig-btn-fix-window" class="win95-btn btn-xs">Setting</button>
+                    <td colspan="4" class="empty-row">
+                      No .bat files found in target folder. Run Build or browse a custom folder.
                     </td>
                   </tr>
                 </tbody>
               </table>
-            </fieldset>
-
-            <fieldset class="win95-box" style="margin-top: 8px !important;">
-              <legend><b>2. Target Configuration Files</b></legend>
-              <table class="modal-info-table autoconfig-target-table">
-                <tr>
-                  <td class="lbl">Project:</td>
-                  <td><div id="autoconfig-project-path" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-                <tr>
-                  <td class="lbl">Target Package:</td>
-                  <td id="autoconfig-target-name" class="text-bold">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Target Build Dir:</td>
-                  <td><div id="autoconfig-target-dir" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-                <tr>
-                  <td class="lbl">Resolved Java Home:</td>
-                  <td><div id="autoconfig-java-home" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-                <tr>
-                  <td class="lbl">Properties File:</td>
-                  <td><div id="autoconfig-prop-file" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-              </table>
-              <div id="autoconfig-summary-note" class="autoconfig-summary" style="display: none;"></div>
-            </fieldset>
-          </div>
-
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-recheck-autoconfig" class="win95-btn">
-              Re-check
-            </button>
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-apply-autoconfig" class="win95-btn btn-bold" style="margin-right: 6px;">
-              Apply Auto Config
-            </button>
-            <button id="modal-btn-close-autoconfig" class="win95-btn">
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 6: GROUP BAT EXECUTION RESULTS -->
-    <div id="modal-group-run" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-large">
-        <div class="title-bar">
-          <div class="title-bar-text">Run Group - Sequential BAT Execution</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-group-run"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="group-run-header-bar">
-            <div id="group-run-summary" class="autoconfig-summary group-run-summary-box">
-              Preparing group execution...
-            </div>
-            <div
-              id="group-run-elapsed-box"
-              class="group-run-elapsed-box"
-              title="Total elapsed time for Run All execution in minutes"
-            >
-              Total Time: <b id="group-run-elapsed-val">0.00 min (00:00)</b>
             </div>
           </div>
 
-          <div class="group-run-table-wrap">
-            <table class="win95-table group-run-table">
-              <thead>
-                <tr>
-                  <th style="width: 30px; text-align: center;">#</th>
-                  <th>Batch File</th>
-                  <th style="width: 78px; text-align: center;">Status</th>
-                  <th style="width: 58px; text-align: center;">Exit</th>
-                  <th style="width: 74px; text-align: right;">Time</th>
-                  <th style="width: 74px; text-align: center;">Image</th>
-                </tr>
-              </thead>
-              <tbody id="tbody-group-run-results"></tbody>
-            </table>
-          </div>
+          <div id="bat-split-resizer" class="bat-split-resizer" title="Drag left/right to resize panes"></div>
 
-          <fieldset class="win95-box">
-            <legend><b id="group-run-output-title">Execution Output</b></legend>
-            <pre id="group-run-output-log" class="bat-code-viewer group-run-log">Select a row above to inspect its stdout/stderr.</pre>
-          </fieldset>
-
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-open-group-image" class="win95-btn" title="Open saved PNG screenshot for selected step" disabled>
-              Open Image
-            </button>
-            <div class="flex-spacer"></div>
-            <button
-              id="modal-btn-stop-group-run"
-              class="win95-btn btn-cancel-danger btn-bold"
-              title="Stop sequential execution immediately and terminate active child processes"
-              style="display: none; margin-right: 6px;"
-            >
-              Stop All
-            </button>
-            <button id="modal-btn-close-group-run" class="win95-btn btn-bold">
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 7: ADD BATCH GROUP -->
-    <div id="modal-add-group" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-medium" style="width: 480px;">
-        <div class="title-bar">
-          <div class="title-bar-text">Add Batch Files to Group</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-add-group"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <fieldset class="win95-box">
-            <legend><b id="add-group-files-summary">Selected BAT Files (0)</b></legend>
-            <div id="add-group-files-list" class="add-group-files-box text-mono"></div>
-          </fieldset>
-
-          <fieldset class="win95-box">
-            <legend><b>Target Batch Group</b></legend>
-            <div class="add-group-mode-row">
-              <label class="add-group-radio-label" for="add-group-mode-new">
-                <input id="add-group-mode-new" type="radio" name="add-group-mode" value="new" checked />
-                <span>Create new group</span>
-              </label>
-              <input
-                id="add-group-new-name"
-                type="text"
-                class="bar-input"
-                placeholder="Enter group name (e.g. Daily Master)..."
-              />
-            </div>
-
-            <div class="add-group-mode-row" style="margin-top: 8px;">
-              <label class="add-group-radio-label" for="add-group-mode-existing">
-                <input id="add-group-mode-existing" type="radio" name="add-group-mode" value="existing" />
-                <span>Add to existing group</span>
-              </label>
-              <select id="add-group-existing-select" class="bar-input">
-                <option value="">-- No existing groups --</option>
-              </select>
-            </div>
-          </fieldset>
-
-          <div id="add-group-error" class="add-group-error-box" style="display: none;"></div>
-
-          <div class="modal-bottom-bar">
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-save-add-group" class="win95-btn btn-bold" style="margin-right: 6px;">
-              Save
-            </button>
-            <button id="modal-btn-cancel-add-group" class="win95-btn">
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 8: CONFIRM CLEAR ALL LOG -->
-    <div id="modal-confirm-clear-log" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-small" style="width: 460px;">
-        <div class="title-bar">
-          <div class="title-bar-text">Confirm Clear All Log</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-clear-log"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="modal-flex-content" style="align-items: flex-start;">
-            <div class="modal-big-icon">[!]</div>
-            <div id="clear-log-confirm-msg" class="modal-msg-text">
-              Clear all displayed console logs and truncate target .log files for this project?
-            </div>
-          </div>
-          <div class="modal-bottom-bar">
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-confirm-clear-log" class="win95-btn btn-bold" style="margin-right: 6px;">
-              Yes, Clear All Log
-            </button>
-            <button id="modal-btn-cancel-clear-log" class="win95-btn">
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 8b: CONFIRM DELETE BATCH GROUP -->
-    <div id="modal-confirm-delete-group" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-small" style="width: 450px;">
-        <div class="title-bar">
-          <div class="title-bar-text">Confirm Delete Group</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-delete-group"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="modal-flex-content" style="align-items: flex-start;">
-            <div class="modal-big-icon">[!]</div>
-            <div id="delete-group-confirm-msg" class="modal-msg-text">
-              Delete this batch group?
-            </div>
-          </div>
-          <div class="modal-bottom-bar">
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-confirm-delete-group" class="win95-btn btn-cancel-danger btn-bold" style="margin-right: 6px;">
-              Yes, Delete Group
-            </button>
-            <button id="modal-btn-cancel-delete-group" class="win95-btn">
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- MODAL 9: PRE-BUILD TARGET PATH VALIDATION WARNING -->
-    <div id="modal-target-path-warning" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-target-warning-window">
-        <div class="title-bar">
-          <div class="title-bar-text">Build Blocked - Target Path Validation Warning</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-modal-target-warning"></button>
-          </div>
-        </div>
-        <div class="window-body modal-content-box">
-          <div class="modal-scroll-area">
-            <div class="modal-flex-content" style="align-items: flex-start; padding-top: 2px;">
-              <div class="modal-big-icon" style="color: #cc0000;">[!]</div>
-              <div id="tpw-summary" class="modal-msg-text text-bold">
-                The current Target Build Path exceeds Windows command-line or path limits and could fail during BAT execution.
+          <div id="bat-preview-pane" class="bat-preview-pane">
+            <div class="bat-preview-header">
+              <span id="bat-preview-title" class="bat-preview-title">Select a .bat file to view content</span>
+              <div class="bat-preview-actions">
+                <button id="btn-toggle-bat-theme" class="win95-btn btn-xs" title="Toggle light/dark syntax theme">
+                  Dark
+                </button>
+                <button id="btn-open-selected-bat" class="win95-btn btn-xs"
+                  title="Open selected .bat file in OS default text editor (.txt)" disabled>
+                  Open File
+                </button>
+                <button id="btn-run-selected-bat" class="win95-btn btn-xs btn-bold" disabled>
+                  Run
+                </button>
               </div>
             </div>
-
-            <fieldset class="win95-box">
-              <legend><b>Validation Diagnostics</b></legend>
-              <table class="modal-info-table autoconfig-target-table">
-                <tr>
-                  <td class="lbl">Current Target Dir:</td>
-                  <td><div id="tpw-current-path" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-                <tr>
-                  <td class="lbl">Estimated CMD Line:</td>
-                  <td id="tpw-cmd-usage" class="text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Longest Output Path:</td>
-                  <td id="tpw-max-path-usage" class="text-mono">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Max Safe Target Dir:</td>
-                  <td id="tpw-safe-limit" class="text-bold">-</td>
-                </tr>
-                <tr>
-                  <td class="lbl">Detected Issue At:</td>
-                  <td><div id="tpw-offending-script" class="path-scroll-box text-mono">-</div></td>
-                </tr>
-              </table>
-            </fieldset>
-
-            <fieldset class="win95-box" style="margin-top: 8px !important;">
-              <legend><b>Issues Detected</b></legend>
-              <div id="tpw-details-list" class="autoconfig-summary" style="margin-top: 2px;"></div>
-            </fieldset>
-          </div>
-
-          <div class="modal-bottom-bar">
-            <button id="modal-btn-pick-shorter-target" class="win95-btn btn-bold">
-              Select Shorter Target Dir...
-            </button>
-            <div class="flex-spacer"></div>
-            <button id="modal-btn-close-target-warning" class="win95-btn">
-              Close
-            </button>
+            <div class="bat-preview-body">
+              <pre id="bat-preview-content"
+                class="bat-code-viewer">Select a .bat file from the left list to inspect its script content.</pre>
+            </div>
           </div>
         </div>
+      </fieldset>
+
+      <!-- BOTTOM: COLLAPSIBLE CMD REALTIME CONSOLE DRAWER -->
+      <fieldset id="cmd-panel-box" class="win95-box split-col console-col cmd-drawer" style="display: none;">
+        <legend class="col-legend">
+          <span>CMD</span>
+          <div class="legend-actions">
+            <button id="btn-clear-cmd-log" class="win95-btn btn-xs"
+              title="Clear CMD build and batch execution console output">
+              Clear All Log
+            </button>
+            <button id="btn-expand-cmd" class="win95-btn btn-xs" title="Expand or restore CMD height">
+              Expand
+            </button>
+            <button id="btn-hide-cmd" class="win95-btn btn-xs" title="Hide CMD panel">
+              Hide
+            </button>
+          </div>
+        </legend>
+
+        <div class="console-wrapper">
+          <div id="build-console-output" class="retro-terminal"></div>
+        </div>
+      </fieldset>
+
+    </div>
+
+    <!-- 3. FOOTER / STATUS BAR -->
+    <div class="status-bar app-footer-bar">
+      <div id="footer-ant-btn" class="status-bar-field footer-clickable"
+        title="Click to configure &amp; inspect Apache Ant">
+        <span class="footer-label"><b>Ant:</b></span>
+        <span id="footer-ant-val" class="footer-val">Checking...</span>
+        <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"
+            fill="currentColor">
+            <path
+              d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z" />
+          </svg></span>
+      </div>
+
+      <div id="footer-java-btn" class="status-bar-field footer-clickable"
+        title="Click to configure &amp; inspect Java / JDK">
+        <span class="footer-label"><b>Java:</b></span>
+        <span id="footer-java-val" class="footer-val">Checking...</span>
+        <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"
+            fill="currentColor">
+            <path
+              d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z" />
+          </svg></span>
+      </div>
+
+      <div id="footer-db-btn" class="status-bar-field footer-clickable"
+        title="Click to inspect &amp; test Database connection from selected target .properties">
+        <span class="footer-label"><b>DB:</b></span>
+        <span id="footer-db-val" class="footer-val">N/A</span>
+        <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"
+            fill="currentColor">
+            <path
+              d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z" />
+          </svg></span>
+      </div>
+
+      <div id="footer-config-btn" class="status-bar-field footer-clickable"
+        title="Click to configure PowerShell window &amp; screenshot settings (setting.json)">
+        <span class="footer-label"><b>Settings:</b></span>
+        <span id="footer-config-val" class="footer-val">1000x650</span>
+        <span class="footer-gear" aria-hidden="true"><svg viewBox="0 0 16 16" width="12" height="12"
+            fill="currentColor">
+            <path
+              d="M9.4 1.5l.4 1.7c.5.2 1 .5 1.4.8l1.6-.6 1.4 2.4-1.3 1.1c.1.4.1.8.1 1.1s0 .7-.1 1.1l1.3 1.1-1.4 2.4-1.6-.6c-.4.3-.9.6-1.4.8l-.4 1.7H6.6l-.4-1.7c-.5-.2-1-.5-1.4-.8l-1.6.6-1.4-2.4 1.3-1.1c-.1-.4-.1-.8-.1-1.1s0-.7.1-1.1L1.8 5.8l1.4-2.4 1.6.6c.4-.3.9-.6 1.4-.8l.4-1.7h2.8zM8 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z" />
+          </svg></span>
+      </div>
+
+      <div id="footer-status-pill" class="status-bar-field footer-pill">
+        <span id="footer-status-text">Ready</span>
       </div>
     </div>
 
-    <!-- WIN95 CONTEXT MENUS FOR BAT LIST & SAVED GROUPS -->
-    <div id="bat-context-menu" class="win95-context-menu" style="display: none;"></div>
-    <div id="group-context-menu" class="win95-context-menu" style="display: none;"></div>
+  </div>
 
-    <!-- MODAL 3: RETRO WIN95 ALERT -->
-    <div id="alert-modal" class="win95-modal-backdrop" style="display: none;">
-      <div class="window win95-modal-window modal-alert">
-        <div class="title-bar">
-          <div class="title-bar-text" id="alert-title">Message</div>
-          <div class="title-bar-controls">
-            <button aria-label="Close" id="btn-close-alert"></button>
-          </div>
+  <!-- MODAL 1: APACHE ANT CONFIGURATION -->
+  <div id="modal-ant" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-medium">
+      <div class="title-bar">
+        <div class="title-bar-text">Apache Ant Configuration</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-ant"></button>
         </div>
-        <div class="window-body modal-body">
-          <div class="modal-flex-content">
-            <div id="alert-icon" class="modal-big-icon">[i]</div>
-            <div id="alert-message" class="modal-msg-text">Message content</div>
+      </div>
+      <div class="window-body modal-content-box">
+        <fieldset class="win95-box">
+          <legend><b>System Ant Environment (CMD)</b></legend>
+          <table class="modal-info-table">
+            <tr>
+              <td class="lbl">Status:</td>
+              <td id="modal-ant-status"><span class="badge badge-gray">Checking...</span></td>
+            </tr>
+            <tr>
+              <td class="lbl">Version:</td>
+              <td id="modal-ant-version" class="text-bold">-</td>
+            </tr>
+            <tr>
+              <td class="lbl">where ant:</td>
+              <td id="modal-ant-path" class="text-mono">-</td>
+            </tr>
+            <tr>
+              <td class="lbl">ANT_HOME:</td>
+              <td id="modal-ant-home" class="text-mono">-</td>
+            </tr>
+          </table>
+        </fieldset>
+
+        <fieldset class="win95-box">
+          <legend><b>Select Ant Version &amp; Quick Environment Setup</b></legend>
+          <div class="modal-choice-row">
+            <label for="modal-select-ant">Ant:</label>
+            <select id="modal-select-ant">
+              <option value="">Loading Ant options...</option>
+            </select>
+            <button id="modal-btn-browse-ant" class="win95-btn btn-sm" title="Browse custom Ant directory">
+              Browse...
+            </button>
+            <button id="modal-btn-extract-ant" class="win95-btn btn-sm" style="display: none;">
+              Extract ZIP
+            </button>
           </div>
-          <div class="modal-actions">
-            <button id="btn-ok-alert" class="win95-btn btn-bold" style="min-width: 60px;">OK</button>
+          <div id="modal-ant-choice-desc" class="modal-desc-note text-mono text-muted">
+            Default: System Ant from PATH
           </div>
+        </fieldset>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-test-ant" class="win95-btn">
+            Test Ant
+          </button>
+          <button id="modal-btn-set-ant-env" class="win95-btn btn-bold" style="margin-left: 6px;"
+            title="Set ANT_HOME and add bin to PATH">
+            Set Environment
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-close-ant" class="win95-btn btn-bold">
+            Close
+          </button>
         </div>
       </div>
     </div>
+  </div>
 
-  </body>
+  <!-- MODAL 2: JAVA (JDK) CONFIGURATION -->
+  <div id="modal-java" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-medium">
+      <div class="title-bar">
+        <div class="title-bar-text">Java Runtime (JDK) Configuration</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-java"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <fieldset class="win95-box">
+          <legend><b>System Java Environment (CMD)</b></legend>
+          <table class="modal-info-table">
+            <tr>
+              <td class="lbl">Status:</td>
+              <td id="modal-java-status"><span class="badge badge-gray">Checking...</span></td>
+            </tr>
+            <tr>
+              <td class="lbl">Java Version:</td>
+              <td id="modal-java-version" class="text-bold">-</td>
+            </tr>
+            <tr>
+              <td class="lbl">Javac Version:</td>
+              <td id="modal-javac-version">-</td>
+            </tr>
+            <tr>
+              <td class="lbl">where java:</td>
+              <td id="modal-java-path" class="text-mono">-</td>
+            </tr>
+            <tr>
+              <td class="lbl">JAVA_HOME:</td>
+              <td id="modal-java-home" class="text-mono">-</td>
+            </tr>
+          </table>
+        </fieldset>
+
+        <fieldset class="win95-box">
+          <legend><b>Select JDK &amp; Quick Environment Setup</b></legend>
+          <div class="modal-choice-row">
+            <label for="modal-select-jdk">JDK:</label>
+            <select id="modal-select-jdk">
+              <option value="">Loading JDKs...</option>
+            </select>
+            <button id="modal-btn-browse-jdk" class="win95-btn btn-sm" title="Browse custom JDK directory">
+              Browse...
+            </button>
+          </div>
+          <div id="modal-jdk-choice-desc" class="modal-desc-note text-mono text-muted">
+            Select a JDK to use for Ant build and environment setup.
+          </div>
+        </fieldset>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-test-java" class="win95-btn">
+            Test Java
+          </button>
+          <button id="modal-btn-set-java-env" class="win95-btn btn-bold" style="margin-left: 6px;"
+            title="Set JAVA_HOME and add bin to PATH">
+            Set Environment
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-close-java" class="win95-btn btn-bold">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 3: DATABASE CONFIGURATION & CONNECTION TEST -->
+  <div id="modal-db" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-medium" style="width: 580px;">
+      <div class="title-bar">
+        <div class="title-bar-text">Database Configuration &amp; Connection Test</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-db"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-scroll-area">
+          <fieldset class="win95-box">
+            <legend><b>Target Database Connection (.properties)</b></legend>
+            <table class="modal-info-table autoconfig-target-table">
+              <tr>
+                <td class="lbl">Status:</td>
+                <td id="modal-db-status"><span class="badge badge-gray">N/A</span></td>
+              </tr>
+              <tr>
+                <td class="lbl">DB Type / Driver:</td>
+                <td id="modal-db-driver" class="text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Server / Host:</td>
+                <td id="modal-db-server" class="text-bold text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Port / Instance:</td>
+                <td id="modal-db-port" class="text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Database Name:</td>
+                <td id="modal-db-name" class="text-bold text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">User:</td>
+                <td id="modal-db-user" class="text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Password:</td>
+                <td>
+                  <div class="db-pwd-row">
+                    <span id="modal-db-password" class="text-mono">-</span>
+                    <button type="button" id="modal-btn-toggle-db-pwd" class="win95-btn btn-xs">Show</button>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Pool (Init / Max):</td>
+                <td id="modal-db-pool" class="text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">JDBC URL:</td>
+                <td>
+                  <div id="modal-db-url" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Properties File:</td>
+                <td>
+                  <div id="modal-db-prop-file" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+            </table>
+
+            <div id="modal-db-warning" class="autoconfig-summary" style="display: none; color: #aa0000;"></div>
+            <div id="modal-db-test-result" class="db-test-result-box" style="display: none;"></div>
+          </fieldset>
+        </div>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-test-db" class="win95-btn btn-bold">
+            Test Connection
+          </button>
+          <button id="modal-btn-refresh-db" class="win95-btn" style="margin-left: 6px;">
+            Refresh
+          </button>
+          <button id="modal-btn-open-db-prop" class="win95-btn" style="margin-left: 6px;">
+            Open Config
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-close-db" class="win95-btn btn-bold">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: BAT RUN SETTINGS (setting.json) -->
+  <div id="modal-settings" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-settings-window">
+      <div class="title-bar">
+        <div class="title-bar-text">BAT Run Settings</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-settings"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-scroll-area">
+          <fieldset class="win95-box">
+            <legend><b>PowerShell Batch Window</b></legend>
+            <table class="modal-info-table">
+              <tr>
+                <td class="lbl">Window Width (px):</td>
+                <td>
+                  <input id="setting-ps-width" type="number" min="320" max="3840" step="10" class="setting-num-input" />
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Window Height (px):</td>
+                <td>
+                  <input id="setting-ps-height" type="number" min="240" max="2160" step="10"
+                    class="setting-num-input" />
+                </td>
+              </tr>
+            </table>
+            <label class="setting-toggle-row" for="setting-auto-capture">
+              <input id="setting-auto-capture" type="checkbox" />
+              <span class="setting-toggle-text">Auto Screenshot Capture (Clipboard)</span>
+              <span id="setting-auto-capture-state" class="badge badge-green">ON</span>
+            </label>
+          </fieldset>
+
+          <fieldset class="win95-box" style="margin-top: 8px !important;">
+            <legend><b>Auto Save Image</b></legend>
+            <label class="setting-toggle-row" for="setting-auto-save-image" style="margin-top: 2px;">
+              <input id="setting-auto-save-image" type="checkbox" />
+              <span class="setting-toggle-text">Auto Save Image (PNG after BAT execution)</span>
+              <span id="setting-auto-save-image-state" class="badge badge-gray">OFF</span>
+            </label>
+            <div class="modal-choice-row setting-path-row" style="margin-top: 8px;">
+              <label for="setting-screenshot-dir" class="setting-path-label">Path:</label>
+              <input id="setting-screenshot-dir" type="text" class="bar-input setting-path-input"
+                placeholder="Default: {setting.json folder}\\image" />
+              <button type="button" id="modal-btn-browse-screenshot-dir" class="win95-btn btn-sm"
+                title="Browse destination folder for Auto Save Image">
+                Browse...
+              </button>
+              <button type="button" id="modal-btn-default-screenshot-dir" class="win95-btn btn-sm"
+                title="Reset to default {setting.json folder}\\image">
+                Default
+              </button>
+              <button type="button" id="modal-btn-open-screenshot-dir" class="win95-btn btn-sm"
+                title="Open screenshot folder in Explorer">
+                Open Folder
+              </button>
+            </div>
+            <div id="setting-screenshot-default-hint" class="modal-desc-note text-mono text-muted path-scroll-box">
+              Default: {setting.json folder}\image\{project}\{bat}.png (overwrites existing)
+            </div>
+            <div id="modal-setting-file-desc" class="modal-desc-note text-mono text-muted path-scroll-box">
+              Config: setting.json
+            </div>
+            <div id="setting-unsaved-note" class="autoconfig-summary"
+              style="display: none; color: #995500; margin-top: 6px;"></div>
+          </fieldset>
+        </div>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-reset-settings" class="win95-btn">
+            Reset Default
+          </button>
+          <button id="modal-btn-pick-size" class="win95-btn" style="margin-left: 6px;"
+            title="Open resizable simulated CMD window to calibrate width and height">
+            Size
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-save-settings" class="win95-btn btn-bold" style="margin-right: 6px;">
+            Save
+          </button>
+          <button id="modal-btn-close-settings" class="win95-btn">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: AUTO CONFIG CHECKLIST & APPLY -->
+  <div id="modal-auto-config" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-medium" style="width: 640px;">
+      <div class="title-bar">
+        <div class="title-bar-text">Auto Config - Environment &amp; Project Check</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-autoconfig"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-scroll-area">
+          <fieldset class="win95-box">
+            <legend><b>1. Prerequisite Environment Checks</b></legend>
+            <table class="autoconfig-table">
+              <tbody>
+                <tr id="autoconfig-row-ant">
+                  <td class="autoconfig-item"><b>1. Apache Ant</b></td>
+                  <td class="autoconfig-status"><span id="autoconfig-check-ant-badge"
+                      class="badge badge-gray">CHECKING</span></td>
+                  <td class="autoconfig-detail-cell">
+                    <div id="autoconfig-check-ant-detail" class="path-scroll-box text-mono">-</div>
+                  </td>
+                  <td class="autoconfig-action">
+                    <button id="autoconfig-btn-fix-ant" class="win95-btn btn-xs">Config</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="autoconfig-item"><b>2. Java (JDK)</b></td>
+                  <td class="autoconfig-status"><span id="autoconfig-check-java-badge"
+                      class="badge badge-gray">CHECKING</span></td>
+                  <td class="autoconfig-detail-cell">
+                    <div id="autoconfig-check-java-detail" class="path-scroll-box text-mono">-</div>
+                  </td>
+                  <td class="autoconfig-action">
+                    <button id="autoconfig-btn-fix-java" class="win95-btn btn-xs">Config</button>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="autoconfig-item"><b>3. Run .bat Window Size</b></td>
+                  <td class="autoconfig-status"><span id="autoconfig-check-window-badge"
+                      class="badge badge-gray">CHECKING</span></td>
+                  <td class="autoconfig-detail-cell">
+                    <div id="autoconfig-check-window-detail" class="path-scroll-box text-mono">-</div>
+                  </td>
+                  <td class="autoconfig-action">
+                    <button id="autoconfig-btn-fix-window" class="win95-btn btn-xs">Setting</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </fieldset>
+
+          <fieldset class="win95-box" style="margin-top: 8px !important;">
+            <legend><b>2. Target Configuration Files</b></legend>
+            <table class="modal-info-table autoconfig-target-table">
+              <tr>
+                <td class="lbl">Project:</td>
+                <td>
+                  <div id="autoconfig-project-path" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr id="autoconfig-row-target-pkg">
+                <td class="lbl">Target Package:</td>
+                <td id="autoconfig-target-name" class="text-bold">-</td>
+              </tr>
+              <tr id="autoconfig-row-target-dir">
+                <td class="lbl">Target Build Dir:</td>
+                <td>
+                  <div id="autoconfig-target-dir" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Resolved Java Home:</td>
+                <td>
+                  <div id="autoconfig-java-home" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr id="autoconfig-row-prop-file">
+                <td class="lbl">Properties File:</td>
+                <td>
+                  <div id="autoconfig-prop-file" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr id="autoconfig-row-dev-log4j" style="display: none;">
+                <td class="lbl">stcliblog4j.properties:</td>
+                <td>
+                  <div id="autoconfig-dev-log4j" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr id="autoconfig-row-dev-proploc" style="display: none;">
+                <td class="lbl">propertie.location:</td>
+                <td>
+                  <div id="autoconfig-dev-proploc" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr id="autoconfig-row-dev-db" style="display: none;">
+                <td class="lbl">database.properties:</td>
+                <td>
+                  <div id="autoconfig-dev-db" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+            </table>
+            <div id="autoconfig-summary-note" class="autoconfig-summary" style="display: none;"></div>
+          </fieldset>
+        </div>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-recheck-autoconfig" class="win95-btn">
+            Re-check
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-apply-autoconfig" class="win95-btn btn-bold" style="margin-right: 6px;">
+            Apply Auto Config
+          </button>
+          <button id="modal-btn-close-autoconfig" class="win95-btn">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 6: GROUP BAT EXECUTION RESULTS -->
+  <div id="modal-group-run" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-large">
+      <div class="title-bar">
+        <div class="title-bar-text">Run Group - Sequential BAT Execution</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-group-run"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="group-run-header-bar">
+          <div id="group-run-summary" class="autoconfig-summary group-run-summary-box">
+            Preparing group execution...
+          </div>
+          <div id="group-run-elapsed-box" class="group-run-elapsed-box"
+            title="Total elapsed time for Run All execution in minutes">
+            Total Time: <b id="group-run-elapsed-val">0.00 min (00:00)</b>
+          </div>
+        </div>
+
+        <div class="group-run-table-wrap">
+          <table class="win95-table group-run-table">
+            <thead>
+              <tr>
+                <th style="width: 30px; text-align: center;">#</th>
+                <th>Batch File</th>
+                <th style="width: 78px; text-align: center;">Status</th>
+                <th style="width: 58px; text-align: center;">Exit</th>
+                <th style="width: 74px; text-align: right;">Time</th>
+                <th style="width: 74px; text-align: center;">Image</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-group-run-results"></tbody>
+          </table>
+        </div>
+
+        <fieldset class="win95-box">
+          <legend><b id="group-run-output-title">Execution Output</b></legend>
+          <pre id="group-run-output-log"
+            class="bat-code-viewer group-run-log">Select a row above to inspect its stdout/stderr.</pre>
+        </fieldset>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-open-group-image" class="win95-btn" title="Open saved PNG screenshot for selected step"
+            disabled>
+            Open Image
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-stop-group-run" class="win95-btn btn-cancel-danger btn-bold"
+            title="Stop sequential execution immediately and terminate active child processes"
+            style="display: none; margin-right: 6px;">
+            Stop All
+          </button>
+          <button id="modal-btn-close-group-run" class="win95-btn btn-bold">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 7: ADD BATCH GROUP -->
+  <div id="modal-add-group" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-medium" style="width: 480px;">
+      <div class="title-bar">
+        <div class="title-bar-text">Add Batch Files to Group</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-add-group"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <fieldset class="win95-box">
+          <legend><b id="add-group-files-summary">Selected BAT Files (0)</b></legend>
+          <div id="add-group-files-list" class="add-group-files-box text-mono"></div>
+        </fieldset>
+
+        <fieldset class="win95-box">
+          <legend><b>Target Batch Group</b></legend>
+          <div class="add-group-mode-row">
+            <label class="add-group-radio-label" for="add-group-mode-new">
+              <input id="add-group-mode-new" type="radio" name="add-group-mode" value="new" checked />
+              <span>Create new group</span>
+            </label>
+            <input id="add-group-new-name" type="text" class="bar-input"
+              placeholder="Enter group name (e.g. Daily Master)..." />
+          </div>
+
+          <div class="add-group-mode-row" style="margin-top: 8px;">
+            <label class="add-group-radio-label" for="add-group-mode-existing">
+              <input id="add-group-mode-existing" type="radio" name="add-group-mode" value="existing" />
+              <span>Add to existing group</span>
+            </label>
+            <select id="add-group-existing-select" class="bar-input">
+              <option value="">-- No existing groups --</option>
+            </select>
+          </div>
+        </fieldset>
+
+        <div id="add-group-error" class="add-group-error-box" style="display: none;"></div>
+
+        <div class="modal-bottom-bar">
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-save-add-group" class="win95-btn btn-bold" style="margin-right: 6px;">
+            Save
+          </button>
+          <button id="modal-btn-cancel-add-group" class="win95-btn">
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 8: CONFIRM CLEAR ALL LOG -->
+  <div id="modal-confirm-clear-log" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-small" style="width: 460px;">
+      <div class="title-bar">
+        <div class="title-bar-text">Confirm Clear All Log</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-clear-log"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-flex-content" style="align-items: flex-start;">
+          <div class="modal-big-icon">[!]</div>
+          <div id="clear-log-confirm-msg" class="modal-msg-text">
+            Clear all displayed console logs and truncate target .log files for this project?
+          </div>
+        </div>
+        <div class="modal-bottom-bar">
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-confirm-clear-log" class="win95-btn btn-bold" style="margin-right: 6px;">
+            Yes, Clear All Log
+          </button>
+          <button id="modal-btn-cancel-clear-log" class="win95-btn">
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 8b: CONFIRM DELETE BATCH GROUP -->
+  <div id="modal-confirm-delete-group" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-small" style="width: 450px;">
+      <div class="title-bar">
+        <div class="title-bar-text">Confirm Delete Group</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-delete-group"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-flex-content" style="align-items: flex-start;">
+          <div class="modal-big-icon">[!]</div>
+          <div id="delete-group-confirm-msg" class="modal-msg-text">
+            Delete this batch group?
+          </div>
+        </div>
+        <div class="modal-bottom-bar">
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-confirm-delete-group" class="win95-btn btn-cancel-danger btn-bold"
+            style="margin-right: 6px;">
+            Yes, Delete Group
+          </button>
+          <button id="modal-btn-cancel-delete-group" class="win95-btn">
+            Cancel
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 9: PRE-BUILD TARGET PATH VALIDATION WARNING -->
+  <div id="modal-target-path-warning" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-target-warning-window">
+      <div class="title-bar">
+        <div class="title-bar-text">Build Blocked - Target Path Validation Warning</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-target-warning"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-scroll-area">
+          <div class="modal-flex-content" style="align-items: flex-start; padding-top: 2px;">
+            <div class="modal-big-icon" style="color: #cc0000;">[!]</div>
+            <div id="tpw-summary" class="modal-msg-text text-bold">
+              The current Target Build Path exceeds Windows command-line or path limits and could fail during BAT
+              execution.
+            </div>
+          </div>
+
+          <fieldset class="win95-box">
+            <legend><b>Validation Diagnostics</b></legend>
+            <table class="modal-info-table autoconfig-target-table">
+              <tr>
+                <td class="lbl">Current Target Dir:</td>
+                <td>
+                  <div id="tpw-current-path" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Estimated CMD Line:</td>
+                <td id="tpw-cmd-usage" class="text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Longest Output Path:</td>
+                <td id="tpw-max-path-usage" class="text-mono">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Max Safe Target Dir:</td>
+                <td id="tpw-safe-limit" class="text-bold">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Detected Issue At:</td>
+                <td>
+                  <div id="tpw-offending-script" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+            </table>
+          </fieldset>
+
+          <fieldset class="win95-box" style="margin-top: 8px !important;">
+            <legend><b>Issues Detected</b></legend>
+            <div id="tpw-details-list" class="autoconfig-summary" style="margin-top: 2px;"></div>
+          </fieldset>
+        </div>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-pick-shorter-target" class="win95-btn btn-bold">
+            Select Shorter Target Dir...
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-close-target-warning" class="win95-btn">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WIN95 CONTEXT MENUS FOR BAT LIST & SAVED GROUPS -->
+  <div id="bat-context-menu" class="win95-context-menu" style="display: none;"></div>
+  <div id="group-context-menu" class="win95-context-menu" style="display: none;"></div>
+
+  <!-- MODAL 3: RETRO WIN95 ALERT -->
+  <div id="alert-modal" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-alert">
+      <div class="title-bar">
+        <div class="title-bar-text" id="alert-title">Message</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-alert"></button>
+        </div>
+      </div>
+      <div class="window-body modal-body">
+        <div class="modal-flex-content">
+          <div id="alert-icon" class="modal-big-icon">[i]</div>
+          <div id="alert-message" class="modal-msg-text">Message content</div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-ok-alert" class="win95-btn btn-bold" style="min-width: 60px;">OK</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</body>
+
 </html>
