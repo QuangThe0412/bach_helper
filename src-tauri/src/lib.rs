@@ -13,6 +13,7 @@ use modules::environment::{self, CommandExecutionResult, SystemEnvironmentInfo};
 use modules::jdk_manager::{self, JavaTestResult, JdkScanResult};
 use modules::project::{self, ProjectScanResult};
 use modules::settings::{self, AppSettings, BatchGroup, NormalizedProjectPath};
+use modules::test_chain::{self, CreateTestChainResult, TestChainInspection};
 use serde::Serialize;
 use std::path::Path;
 use tauri::{AppHandle, Emitter, Manager};
@@ -310,6 +311,32 @@ async fn run_dev_auto_config(
 ) -> Result<AutoConfigResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         builder::run_dev_auto_config(&project_path, java_home.as_deref())
+    })
+    .await
+    .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+async fn inspect_test_chain_target(project_path: String) -> Result<TestChainInspection, String> {
+    tauri::async_runtime::spawn_blocking(move || test_chain::inspect_test_chain_target(&project_path))
+        .await
+        .map_err(|e| format!("Task join error: {}", e))?
+}
+
+#[tauri::command]
+async fn create_test_chain_file(
+    project_path: String,
+    template_kind: Option<String>,
+    package_name: Option<String>,
+    overwrite: Option<bool>,
+) -> Result<CreateTestChainResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        test_chain::create_test_chain_file(
+            &project_path,
+            template_kind.as_deref(),
+            package_name.as_deref(),
+            overwrite.unwrap_or(false),
+        )
     })
     .await
     .map_err(|e| format!("Task join error: {}", e))?
@@ -809,6 +836,8 @@ pub fn run() {
             set_project_run_mode,
             inspect_dev_project,
             run_dev_auto_config,
+            inspect_test_chain_target,
+            create_test_chain_file,
             run_auto_config,
             read_text_file,
             open_file_default,

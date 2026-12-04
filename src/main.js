@@ -47,6 +47,7 @@ let pendingDeleteGroupCtx = null;
 let addGroupPendingTabId = '';
 let addGroupPendingFiles = [];
 let batListActive = false;
+let testChainModalState = null;
 
 try {
   batViewerDarkTheme = localStorage.getItem('bh_bat_viewer_theme') === 'dark';
@@ -79,6 +80,7 @@ function closeAllRegularModals() {
     'modal-confirm-clear-log',
     'modal-confirm-delete-group',
     'modal-target-path-warning',
+    'modal-test-chain',
   ];
   modalIds.forEach((id) => {
     const el = document.getElementById(id);
@@ -109,6 +111,7 @@ function isAnyModalVisible() {
     'modal-confirm-clear-log',
     'modal-confirm-delete-group',
     'modal-target-path-warning',
+    'modal-test-chain',
   ];
   return modalIds.some((id) => isModalVisible(id));
 }
@@ -693,6 +696,13 @@ function syncUIToActiveTab() {
     autoConfigBtn.title = isDev
       ? 'Check Java, Window Size and configure stcliblog4j.properties & propertie.location'
       : 'Check Ant, Java, Window Size and configure build.xml & .properties';
+  }
+
+  const createTestChainBtn = document.getElementById('btn-create-test-chain');
+  if (createTestChainBtn) {
+    createTestChainBtn.style.display = isDev ? 'inline-flex' : 'none';
+    createTestChainBtn.disabled =
+      !isDev || !tab.projectPath || tab.projectPath.trim() === '' || !!tab.isBuilding || !!tab.isGroupRunning;
   }
 
   const cancelBuildBtn = document.getElementById('btn-cancel-build');
@@ -4597,6 +4607,289 @@ async function refreshAutoConfigChecks() {
   }
 }
 
+function closeTestChainModal() {
+  const modal = document.getElementById('modal-test-chain');
+  if (modal) modal.style.display = 'none';
+  testChainModalState = null;
+}
+
+function getTestChainModalComputedTarget() {
+  if (!testChainModalState || !testChainModalState.inspection) return null;
+  const insp = testChainModalState.inspection;
+  const selectEl = document.getElementById('tc-select-template');
+  const pkgInput = document.getElementById('tc-package-input');
+  const templateKind = selectEl && selectEl.value === 'master' ? 'master' : 'standard';
+  const pkg = pkgInput ? pkgInput.value.trim() : '';
+  const srcRoot = normalizeDisplayWinPath(
+    templateKind === 'master' ? insp.master_src_root : insp.standard_src_root
+  );
+  const className = templateKind === 'master' ? 'TestChainBatch_mst' : 'TestChainBatch';
+  const fileName = `${className}.java`;
+  const pkgSubDir = pkg ? pkg.replace(/\./g, '\\') : '';
+  const targetDir = pkgSubDir ? `${srcRoot}\\${pkgSubDir}` : srcRoot;
+  const targetFile = `${targetDir}\\${fileName}`;
+
+  const matchesInitialMaster =
+    templateKind === 'master' && pkg === (insp.master_package || '');
+  const matchesInitialStandard =
+    templateKind === 'standard' && pkg === (insp.standard_package || '');
+  let knownExists = false;
+  if (
+    testChainModalState.lastCreatedFile &&
+    testChainModalState.lastCreatedFile.toLowerCase() === targetFile.toLowerCase()
+  ) {
+    knownExists = true;
+  } else if (matchesInitialMaster) {
+    knownExists = !!insp.master_file_exists;
+  } else if (matchesInitialStandard) {
+    knownExists = !!insp.standard_file_exists;
+  } else if (
+    testChainModalState.confirmedOverwriteTarget &&
+    testChainModalState.confirmedOverwriteTarget.toLowerCase() === targetFile.toLowerCase()
+  ) {
+    knownExists = true;
+  }
+
+  return {
+    templateKind,
+    packageName: pkg,
+    srcRoot,
+    className,
+    fileName,
+    targetDir,
+    targetFile,
+    knownExists,
+  };
+}
+
+function refreshTestChainModalPreview() {
+  const srcRootEl = document.getElementById('tc-src-root');
+  const targetFileEl = document.getElementById('tc-target-file');
+  const badgeEl = document.getElementById('tc-status-badge');
+  const createBtn = document.getElementById('modal-btn-create-tc');
+  const openFileBtn = document.getElementById('modal-btn-open-tc-file');
+  const openFolderBtn = document.getElementById('modal-btn-open-tc-folder');
+
+  const computed = getTestChainModalComputedTarget();
+  if (!computed) return;
+
+  if (srcRootEl) {
+    srcRootEl.textContent = computed.srcRoot || '-';
+    srcRootEl.title = computed.srcRoot || '';
+  }
+  if (targetFileEl) {
+    targetFileEl.textContent = computed.packageName
+      ? computed.targetFile
+      : '(Enter a valid Java package name)';
+    targetFileEl.title = computed.packageName ? computed.targetFile : '';
+  }
+
+  const isConfirmedOverwrite =
+    computed.knownExists ||
+    (testChainModalState &&
+      testChainModalState.confirmedOverwriteTarget &&
+      testChainModalState.confirmedOverwriteTarget.toLowerCase() ===
+        computed.targetFile.toLowerCase());
+
+  if (badgeEl) {
+    if (!computed.packageName) {
+      badgeEl.textContent = 'INVALID PKG';
+      badgeEl.className = 'badge badge-red';
+    } else if (
+      testChainModalState &&
+      testChainModalState.lastCreatedFile &&
+      testChainModalState.lastCreatedFile.toLowerCase() === computed.targetFile.toLowerCase()
+    ) {
+      badgeEl.textContent = 'CREATED';
+      badgeEl.className = 'badge badge-green';
+    } else if (isConfirmedOverwrite) {
+      badgeEl.textContent = 'EXISTS';
+      badgeEl.className = 'badge badge-yellow';
+    } else {
+      badgeEl.textContent = 'NEW FILE';
+      badgeEl.className = 'badge badge-blue';
+    }
+  }
+
+  if (createBtn) {
+    createBtn.disabled = !computed.packageName;
+    createBtn.textContent = isConfirmedOverwrite ? 'Overwrite File' : 'Create File';
+  }
+  if (openFileBtn) {
+    openFileBtn.disabled = !isConfirmedOverwrite;
+    openFileBtn.dataset.filePath = isConfirmedOverwrite ? computed.targetFile : '';
+  }
+  if (openFolderBtn) {
+    const folderPath = isConfirmedOverwrite ? computed.targetDir : computed.srcRoot;
+    openFolderBtn.disabled = !folderPath;
+    openFolderBtn.dataset.folderPath = folderPath || '';
+  }
+}
+
+async function openTestChainModal() {
+  const tab = getActiveTab();
+  if (!tab || tab.runMode !== 'dev' || !tab.projectPath || tab.projectPath.trim() === '') {
+    showAlert(
+      'Create Test Chain',
+      'Please switch to Dev mode and select a project directory first.',
+      '[!]'
+    );
+    return;
+  }
+
+  const selectEl = document.getElementById('tc-select-template');
+  const reasonEl = document.getElementById('tc-detection-reason');
+  const srcRootEl = document.getElementById('tc-src-root');
+  const pkgInput = document.getElementById('tc-package-input');
+  const targetFileEl = document.getElementById('tc-target-file');
+  const badgeEl = document.getElementById('tc-status-badge');
+  const noteEl = document.getElementById('tc-result-note');
+  const createBtn = document.getElementById('modal-btn-create-tc');
+  const openFileBtn = document.getElementById('modal-btn-open-tc-file');
+  const openFolderBtn = document.getElementById('modal-btn-open-tc-folder');
+
+  testChainModalState = {
+    projectPath: tab.projectPath,
+    inspection: null,
+    confirmedOverwriteTarget: '',
+    lastCreatedFile: '',
+  };
+
+  if (reasonEl) reasonEl.textContent = 'Inspecting project source root & packages...';
+  if (srcRootEl) srcRootEl.textContent = '-';
+  if (targetFileEl) targetFileEl.textContent = '-';
+  if (pkgInput) pkgInput.value = '';
+  if (badgeEl) {
+    badgeEl.textContent = 'CHECKING';
+    badgeEl.className = 'badge badge-gray';
+  }
+  if (noteEl) {
+    noteEl.style.display = 'none';
+    noteEl.textContent = '';
+    noteEl.style.color = '';
+  }
+  if (createBtn) {
+    createBtn.disabled = true;
+    createBtn.textContent = 'Create File';
+  }
+  if (openFileBtn) openFileBtn.disabled = true;
+  if (openFolderBtn) openFolderBtn.disabled = true;
+
+  openSingleModal('modal-test-chain');
+
+  try {
+    const insp = await invoke('inspect_test_chain_target', { projectPath: tab.projectPath });
+    if (!testChainModalState || testChainModalState.projectPath !== tab.projectPath) return;
+
+    testChainModalState.inspection = insp;
+    if (insp.file_exists) {
+      testChainModalState.confirmedOverwriteTarget = insp.target_file_path || '';
+    }
+
+    if (selectEl) {
+      selectEl.value = insp.template_kind === 'master' ? 'master' : 'standard';
+    }
+    if (reasonEl) {
+      reasonEl.textContent = insp.detection_reason || '-';
+    }
+    if (pkgInput) {
+      pkgInput.value = insp.detected_package || '';
+    }
+
+    if (noteEl && insp.file_exists) {
+      noteEl.style.display = 'block';
+      noteEl.style.color = '#995500';
+      noteEl.textContent = `File already exists at destination. Click "Overwrite File" to replace it, or "Open File" to edit the existing file.`;
+    }
+
+    refreshTestChainModalPreview();
+  } catch (err) {
+    if (badgeEl) {
+      badgeEl.textContent = 'ERROR';
+      badgeEl.className = 'badge badge-red';
+    }
+    if (noteEl) {
+      noteEl.style.display = 'block';
+      noteEl.style.color = '#aa0000';
+      noteEl.textContent = `Inspection failed: ${err}`;
+    }
+  }
+}
+
+async function submitCreateTestChain() {
+  if (!testChainModalState || !testChainModalState.inspection) return;
+  const computed = getTestChainModalComputedTarget();
+  if (!computed || !computed.packageName) {
+    showAlert('Invalid Package', 'Please enter a valid Java package name.', '[!]');
+    return;
+  }
+
+  const createBtn = document.getElementById('modal-btn-create-tc');
+  const noteEl = document.getElementById('tc-result-note');
+  const shouldOverwrite =
+    computed.knownExists ||
+    (testChainModalState.confirmedOverwriteTarget &&
+      testChainModalState.confirmedOverwriteTarget.toLowerCase() ===
+        computed.targetFile.toLowerCase());
+
+  if (createBtn) {
+    createBtn.disabled = true;
+    createBtn.textContent = shouldOverwrite ? 'Overwriting...' : 'Creating...';
+  }
+
+  try {
+    const res = await invoke('create_test_chain_file', {
+      projectPath: testChainModalState.projectPath,
+      templateKind: computed.templateKind,
+      packageName: computed.packageName,
+      overwrite: !!shouldOverwrite,
+    });
+
+    if (res && res.already_exists) {
+      testChainModalState.confirmedOverwriteTarget = res.file_path || computed.targetFile;
+      if (noteEl) {
+        noteEl.style.display = 'block';
+        noteEl.style.color = '#995500';
+        noteEl.textContent = `File already exists: ${res.file_path}. Click "Overwrite File" to replace it, or "Open File" to view it.`;
+      }
+      refreshTestChainModalPreview();
+      return;
+    }
+
+    if (res && res.success) {
+      testChainModalState.lastCreatedFile = res.file_path || computed.targetFile;
+      testChainModalState.confirmedOverwriteTarget = res.file_path || computed.targetFile;
+      if (computed.templateKind === 'master') {
+        testChainModalState.inspection.master_file_exists = true;
+      } else {
+        testChainModalState.inspection.standard_file_exists = true;
+      }
+      if (noteEl) {
+        noteEl.style.display = 'block';
+        noteEl.style.color = '#006600';
+        noteEl.textContent = res.message || `Created ${res.file_path}`;
+      }
+      const tab = getActiveTab();
+      if (tab) {
+        setTabFooterStatus(
+          tab,
+          `${res.overwritten ? 'Overwrote' : 'Created'} ${res.file_name}`,
+          formatCurrentDateTime(),
+          'ok'
+        );
+      }
+      refreshTestChainModalPreview();
+    }
+  } catch (err) {
+    if (noteEl) {
+      noteEl.style.display = 'block';
+      noteEl.style.color = '#aa0000';
+      noteEl.textContent = `Failed to create file: ${err}`;
+    }
+    refreshTestChainModalPreview();
+  }
+}
+
 function setupBatSplitResizer() {
   const container = document.getElementById('bat-split-container');
   const resizer = document.getElementById('bat-split-resizer');
@@ -4866,7 +5159,11 @@ function setupUIEvents() {
     await cancelBuildForActiveTab();
   });
 
-  // 5b. Auto Config Button
+  // 5b. Auto Config & Dev Test Chain Buttons
+  document.getElementById('btn-create-test-chain').addEventListener('click', async () => {
+    await openTestChainModal();
+  });
+
   document.getElementById('btn-auto-config').addEventListener('click', async () => {
     await openAutoConfigModal();
   });
@@ -5684,6 +5981,60 @@ function setupUIEvents() {
     } finally {
       btn.disabled = false;
       btn.textContent = 'Apply Auto Config';
+    }
+  });
+
+  // Test Chain Modal Handlers (Dev Mode)
+  document.getElementById('btn-close-modal-test-chain').addEventListener('click', closeTestChainModal);
+  document.getElementById('modal-btn-close-tc').addEventListener('click', closeTestChainModal);
+  document.getElementById('tc-select-template').addEventListener('change', (e) => {
+    if (!testChainModalState || !testChainModalState.inspection) return;
+    const insp = testChainModalState.inspection;
+    const isMaster = e.target.value === 'master';
+    const pkgInput = document.getElementById('tc-package-input');
+    const noteEl = document.getElementById('tc-result-note');
+    if (pkgInput) {
+      pkgInput.value = isMaster ? insp.master_package || '' : insp.standard_package || '';
+    }
+    testChainModalState.confirmedOverwriteTarget = '';
+    if (noteEl) {
+      noteEl.style.display = 'none';
+      noteEl.textContent = '';
+      noteEl.style.color = '';
+    }
+    refreshTestChainModalPreview();
+  });
+  document.getElementById('tc-package-input').addEventListener('input', () => {
+    if (testChainModalState) {
+      testChainModalState.confirmedOverwriteTarget = '';
+    }
+    const noteEl = document.getElementById('tc-result-note');
+    if (noteEl) {
+      noteEl.style.display = 'none';
+      noteEl.textContent = '';
+      noteEl.style.color = '';
+    }
+    refreshTestChainModalPreview();
+  });
+  document.getElementById('modal-btn-create-tc').addEventListener('click', async () => {
+    await submitCreateTestChain();
+  });
+  document.getElementById('modal-btn-open-tc-file').addEventListener('click', async () => {
+    const btn = document.getElementById('modal-btn-open-tc-file');
+    const fp = btn && btn.dataset.filePath;
+    if (fp) {
+      await openBatInTextEditor(fp);
+    }
+  });
+  document.getElementById('modal-btn-open-tc-folder').addEventListener('click', async () => {
+    const btn = document.getElementById('modal-btn-open-tc-folder');
+    const dir = btn && btn.dataset.folderPath;
+    if (dir) {
+      try {
+        await invoke('open_path_in_explorer', { path: dir });
+      } catch (err) {
+        showAlert('Open Folder Error', escapeHtml(String(err)), '[X]');
+      }
     }
   });
 

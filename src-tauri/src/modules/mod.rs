@@ -7,6 +7,7 @@ pub mod settings;
 pub mod app_config;
 pub mod builder;
 pub mod db_manager;
+pub mod test_chain;
 
 #[cfg(test)]
 mod tests;

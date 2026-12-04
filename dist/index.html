@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BATCH HELPER</title>
   <link rel="icon" type="image/svg+xml" href="./assets/batch-helper-logo.svg" />
-  <script type="module" crossorigin src="/assets/index-BQlmIen-.js"></script>
+  <script type="module" crossorigin src="/assets/index-SwqrOUR8.js"></script>
   <link rel="stylesheet" crossorigin href="/assets/index-CjdZXS6q.css">
 </head>
 
@@ -144,6 +144,10 @@
 
         <div class="toolbar-spacer"></div>
 
+        <button id="btn-create-test-chain" class="win95-btn btn-bold"
+          title="Create TestChainBatch Java template file for this project (Dev mode)" style="display: none;" disabled>
+          Create Test Chain
+        </button>
         <button id="btn-auto-config" class="win95-btn btn-bold"
           title="Check Ant, Java, Window Size and configure build.xml &amp; .properties">
           Auto Config
@@ -1029,6 +1033,79 @@
           </button>
           <div class="flex-spacer"></div>
           <button id="modal-btn-close-target-warning" class="win95-btn">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 10: CREATE TEST CHAIN TEMPLATE (DEV MODE) -->
+  <div id="modal-test-chain" class="win95-modal-backdrop" style="display: none;">
+    <div class="window win95-modal-window modal-medium" style="width: 580px;">
+      <div class="title-bar">
+        <div class="title-bar-text">Create Test Chain File (Dev Mode)</div>
+        <div class="title-bar-controls">
+          <button aria-label="Close" id="btn-close-modal-test-chain"></button>
+        </div>
+      </div>
+      <div class="window-body modal-content-box">
+        <div class="modal-scroll-area">
+          <fieldset class="win95-box">
+            <legend><b>Detected Project &amp; Template</b></legend>
+            <table class="modal-info-table autoconfig-target-table">
+              <tr>
+                <td class="lbl">Project Type:</td>
+                <td>
+                  <div class="modal-choice-row" style="margin: 0;">
+                    <select id="tc-select-template">
+                      <option value="master">Master (TestChainBatch_mst.java)</option>
+                      <option value="standard">Standard / Other (TestChainBatch.java)</option>
+                    </select>
+                    <span id="tc-status-badge" class="badge badge-gray">CHECKING</span>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Detection Note:</td>
+                <td id="tc-detection-reason" class="text-muted">-</td>
+              </tr>
+              <tr>
+                <td class="lbl">Source Root:</td>
+                <td>
+                  <div id="tc-src-root" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Package:</td>
+                <td>
+                  <input id="tc-package-input" type="text" class="input-path text-mono"
+                    placeholder="e.g. mdware.common.batch.util.control" />
+                </td>
+              </tr>
+              <tr>
+                <td class="lbl">Target File:</td>
+                <td>
+                  <div id="tc-target-file" class="path-scroll-box text-mono">-</div>
+                </td>
+              </tr>
+            </table>
+            <div id="tc-result-note" class="autoconfig-summary" style="display: none;"></div>
+          </fieldset>
+        </div>
+
+        <div class="modal-bottom-bar">
+          <button id="modal-btn-open-tc-file" class="win95-btn" disabled>
+            Open File
+          </button>
+          <button id="modal-btn-open-tc-folder" class="win95-btn" style="margin-left: 6px;" disabled>
+            Open Folder
+          </button>
+          <div class="flex-spacer"></div>
+          <button id="modal-btn-create-tc" class="win95-btn btn-bold" style="margin-right: 6px;" disabled>
+            Create File
+          </button>
+          <button id="modal-btn-close-tc" class="win95-btn">
             Close
           </button>
         </div>
